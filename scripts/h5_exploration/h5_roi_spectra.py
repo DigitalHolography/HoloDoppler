@@ -9,20 +9,24 @@ import warnings
 
 import h5py
 import numpy as np
+from PIL import Image
 from matplotlib import colormaps
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 from matplotlib.widgets import RectangleSelector
 from scipy.optimize import OptimizeWarning, curve_fit
+from scipy.ndimage import find_objects, label
 
 try:
     from scripts.h5_exploration.h5_compare_spectra import resolve_h5
+    from scripts.h5_exploration.h5_mask_painter import paint_segment
     from scripts.h5_exploration.h5_spectra_normalization import (
         PSD_NORMALIZATION, effective_sampling_frequency,
         normalization_divisor, normalize_spectrum)
 except ModuleNotFoundError:  # Direct execution from the scripts directory.
     from h5_compare_spectra import resolve_h5
+    from h5_mask_painter import paint_segment
     from h5_spectra_normalization import (
         PSD_NORMALIZATION, effective_sampling_frequency,
         normalization_divisor, normalize_spectrum)
@@ -135,20 +139,25 @@ def prepare_spectrum(mean, frequency, fs, normalization=PSD_NORMALIZATION):
     """
     num_freq = mean.size
     df = fs / num_freq
-    nonzero = frequency != 0
+    nonzero = np.ones(frequency.shape, dtype=bool)
     psd = np.fft.fftshift(normalize_spectrum(mean, fs, normalization))[nonzero]
     bin_sum = psd.sum()
     return frequency[nonzero], psd, bin_sum, bin_sum * df
 
 
 def prepare_roi_spectrum(spectrum, frequency, fs, pixelwise=False,
-                         normalization=PSD_NORMALIZATION):
-    """Optionally give each pixel unit non-DC area before averaging the ROI.
+                         normalization=PSD_NORMALIZATION, mask=None):
+    """Optionally give each pixel unit  area before averaging the ROI.
 
     Stored spectra are in FFT order (DC at index zero). Zero-area pixels stay
     zero and remain in the spatial average. Unit-area mode replaces the global
     display normalization, so the averaged curve is not normalized twice.
     """
+    if mask is not None:
+        mask = np.asarray(mask, dtype=bool)
+        if mask.shape != spectrum.shape[1:] or not mask.any():
+            raise ValueError('ROI mask must match the image and contain at least one pixel.')
+        spectrum = spectrum[:, mask, None]
     if not pixelwise:
         return prepare_spectrum(spectrum.mean(axis=(1, 2), dtype=np.float64),
                                 frequency, fs, normalization)
@@ -160,8 +169,41 @@ def prepare_roi_spectrum(spectrum, frequency, fs, pixelwise=False,
     return prepare_spectrum(mean, frequency, fs, normalization='none')
 
 
+def painted_regions(mask):
+    """Return tight bounds and masks for separate 8-connected painted regions."""
+    labels, _ = label(mask, structure=np.ones((3, 3), dtype=bool))
+    for number, bounds in enumerate(find_objects(labels), 1):
+        if bounds is None:
+            continue
+        rows, cols = bounds
+        yield ((cols.start, cols.stop, rows.start, rows.stop),
+               labels[bounds] == number)
+
+
+def load_png_mask(path, shape):
+    """Read nonzero PNG pixels, or alpha coverage for images with transparency."""
+    with Image.open(path) as image:
+        if image.format != 'PNG':
+            raise ValueError('Select a PNG mask image.')
+        if image.size != (shape[1], shape[0]):
+            raise ValueError(
+                f'Mask size {image.width} × {image.height} must match '
+                f'the H5 image size {shape[1]} × {shape[0]} (width × height).')
+        if 'A' in image.getbands() or 'transparency' in image.info:
+            rgba = np.asarray(image.convert('RGBA'))
+            alpha = rgba[..., 3]
+            mask = alpha > 0 if np.any(alpha < 255) else np.any(rgba[..., :3] > 0, axis=-1)
+        elif image.mode in ('1', 'L', 'I', 'I;16'):
+            mask = np.asarray(image) > 0
+        else:
+            mask = np.any(np.asarray(image.convert('RGB')) > 0, axis=-1)
+    if not mask.any():
+        raise ValueError('The PNG mask contains no foreground pixels.')
+    return mask
+
+
 def frequency_range_image(entry, lower, upper, symmetric=False, difference=False):
-    """Sum normalized, non-DC PSD bins per pixel in the requested Hz range."""
+    """Sum normalized, PSD bins per pixel in the requested Hz range."""
     if not np.isfinite([lower, upper]).all() or lower > upper:
         raise ValueError('Enter finite frequency bounds with minimum <= maximum.')
     if difference and lower < 0:
@@ -290,19 +332,39 @@ class App:
         tk.Checkbutton(bar, text='Log-log', variable=self.log_log,
                        command=self.update_spectrum_scale).pack(side='left')
         self.pixelwise_normalization = tk.BooleanVar(value=False)
-        tk.Checkbutton(bar, text='Pixelwise unit-area (exclude DC)',
+        tk.Checkbutton(bar, text='Pixelwise unit-area (include DC)',
                        variable=self.pixelwise_normalization,
                        command=self.update_roi_spectra).pack(side='left')
+        paint_bar = tk.Frame(self.root)
+        paint_bar.pack(fill='x')
+        self.roi_tool = tk.StringVar(value='Rectangle')
+        for tool in ('Rectangle', 'Paint', 'Erase'):
+            tk.Radiobutton(paint_bar, text=tool, value=tool, variable=self.roi_tool,
+                           command=self.update_roi_tool).pack(side='left')
+        tk.Button(paint_bar, text='Import PNG masks', command=self.import_png_masks
+                  ).pack(side='left', padx=5)
+        tk.Label(paint_bar, text='Brush radius (pixels)').pack(side='left')
+        self.brush_radius = tk.DoubleVar(value=5)
+        tk.Spinbox(paint_bar, from_=1, to=100, width=5,
+                   textvariable=self.brush_radius).pack(side='left')
+        tk.Label(paint_bar, text='Drag to paint; each separate region is one ROI.'
+                 ).pack(side='left', padx=8)
         self.fig = Figure(figsize=(11, 5), constrained_layout=True)
         self.image_ax, self.spectrum_ax = self.fig.subplots(1, 2)
         self.canvas = FigureCanvasTkAgg(self.fig, master=self.root)
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
-        NavigationToolbar2Tk(self.canvas, self.root)
+        self.toolbar = NavigationToolbar2Tk(self.canvas, self.root)
         self.selector = None
         self.rois = []
         self.colors = [f'C{i}' for i in range(10)]
         self.entries = []
         self.moment = None
+        self.paint_mask = None
+        self.paint_preview = None
+        self.paint_previous = None
+        self.canvas.mpl_connect('button_press_event', self.paint_press)
+        self.canvas.mpl_connect('motion_notify_event', self.paint_motion)
+        self.canvas.mpl_connect('button_release_event', self.paint_release)
         self.root.after(100, self.open)
         self.root.mainloop()
 
@@ -339,6 +401,36 @@ class App:
             except Exception as exc:
                 problems.append(f'{source}: {exc}')
         self.display_comparison(entries, problems, 'H5 ROI spectra — fs comparison')
+
+    def import_png_masks(self):
+        if self.moment is None:
+            messagebox.showinfo('Open H5 first', 'Open an H5 file before importing PNG masks.')
+            return
+        paths = filedialog.askopenfilenames(
+            title='Import PNG masks: nonzero foreground on black, or transparent background',
+            filetypes=[('PNG masks', '*.png')])
+        if not paths:
+            return
+        # Validate all files before changing any existing ROIs.
+        imported = []
+        for path in paths:
+            try:
+                imported.append(load_png_mask(path, self.moment.shape))
+            except (OSError, ValueError) as exc:
+                messagebox.showerror('Cannot import PNG mask', f'{path}\n{exc}')
+                return
+        if self.paint_previous is not None:
+            self.paint_release(None)
+        xlim, ylim = self.image_ax.get_xlim(), self.image_ax.get_ylim()
+        for path, mask in zip(paths, imported):
+            rows, cols = np.nonzero(mask)
+            x0, x1 = int(cols.min()), int(cols.max()) + 1
+            y0, y1 = int(rows.min()), int(rows.max()) + 1
+            bounds = (x0, x1, y0, y1)
+            self.add_mask_roi(bounds, mask[y0:y1, x0:x1], name=Path(path).name)
+        self.image_ax.set_xlim(xlim)
+        self.image_ax.set_ylim(ylim)
+        self.update_roi_spectra()
 
     def skip_every_comparison(self):
         folder = filedialog.askdirectory(title='Select parent folder containing skip* folders')
@@ -421,14 +513,19 @@ class App:
     def display(self, entries, moment, title):
         if self.selector is not None:
             self.selector.set_active(False)
+            self.selector.disconnect_events()
             self.selector = None
         self.rois.clear()
         self.entries = entries
         self.fit_button.config(state='normal')
         self.moment = moment
+        self.paint_mask = np.zeros(moment.shape, dtype=bool)
+        self.paint_previous = None
         self.image_ax.clear()
         self.spectrum_ax.clear()
         self.image_artist = self.image_ax.imshow(moment, origin='upper', cmap='gray')
+        self.paint_preview = self.image_ax.imshow(
+            np.zeros((*moment.shape, 4)), origin='upper', interpolation='nearest', zorder=3)
         self.image_ax.set_title('moment0ff — drag to select ROI')
         self.spectrum_ax.set_title(f'Mean spectrum per ROI ({PSD_NORMALIZATION})')
         self.spectrum_ax.set_xlabel('Frequency (Hz)')
@@ -436,6 +533,7 @@ class App:
         self.selector = RectangleSelector(self.image_ax, self.select, button=[1],
                                           useblit=True, interactive=False,
                                           minspanx=1, minspany=1, spancoords='data')
+        self.update_roi_tool()
         self.root.title(title)
         self.update_roi_spectra()
         self.canvas.draw_idle()
@@ -444,6 +542,75 @@ class App:
         if not self.entries:
             return
         FitDialog(self.root, tuple(self.entries))
+
+    def update_roi_tool(self):
+        if self.paint_previous is not None:
+            self.paint_release(None)
+        if self.selector is not None:
+            self.selector.set_active(self.roi_tool.get() == 'Rectangle')
+        self.image_ax.set_title('moment0ff — ' + (
+            'drag to select ROI' if self.roi_tool.get() == 'Rectangle' else
+            'drag to ' + self.roi_tool.get().lower() + ' ROIs'))
+        self.canvas.draw_idle()
+
+    def paint_press(self, event):
+        if (self.moment is None or self.roi_tool.get() == 'Rectangle' or
+                event.button != 1 or event.inaxes is not self.image_ax or
+                event.xdata is None or event.ydata is None or self.toolbar.mode):
+            return
+        try:
+            radius = self.brush_radius.get()
+            if not np.isfinite(radius) or radius <= 0:
+                raise ValueError
+        except (ValueError, tk.TclError):
+            messagebox.showerror('Invalid brush', 'Enter a positive brush radius in pixels.')
+            return
+        self.paint_radius = radius
+        self.paint_value = self.roi_tool.get() == 'Paint'
+        self.paint_previous = (event.xdata, event.ydata)
+        self.paint_motion(event)
+
+    def paint_motion(self, event):
+        if self.paint_previous is None:
+            return
+        if event.inaxes is not self.image_ax or event.xdata is None or event.ydata is None:
+            # Do not connect separate image crossings across an unpainted gap.
+            self.paint_previous = ()
+            return
+        point = (event.xdata, event.ydata)
+        paint_segment(self.paint_mask, self.paint_previous or point, point,
+                      self.paint_radius, self.paint_value)
+        self.paint_previous = point
+        preview = np.zeros((*self.paint_mask.shape, 4))
+        preview[self.paint_mask] = (1, .7, 0, .45)
+        self.paint_preview.set_data(preview)
+        self.canvas.draw_idle()
+
+    def paint_release(self, event):
+        if self.paint_previous is None:
+            return
+        self.paint_previous = None
+        self.rebuild_painted_rois()
+
+    def rebuild_painted_rois(self):
+        """Refresh masks and spectra after painting, erasing, or importing."""
+        xlim, ylim = self.image_ax.get_xlim(), self.image_ax.get_ylim()
+        # Re-label the whole painted mask so bridges merge ROIs and erasing splits them.
+        retained = []
+        for artist, lines in self.rois:
+            if lines[0].roi_painted:
+                artist.remove()
+                for line in lines:
+                    line.remove()
+            else:
+                retained.append((artist, lines))
+        self.rois = retained
+        for bounds, mask in painted_regions(self.paint_mask):
+            self.add_mask_roi(bounds, mask, painted=True)
+        self.paint_preview.set_data(np.zeros((*self.paint_mask.shape, 4)))
+        self.image_ax.set_xlim(xlim)
+        self.image_ax.set_ylim(ylim)
+        self.update_roi_spectra()
 
     def update_spectrum_scale(self):
         """Refresh existing curves when switching between linear and log axes."""
@@ -465,17 +632,31 @@ class App:
         pixelwise = self.pixelwise_normalization.get()
         mode = 'pixelwise unit-area' if pixelwise else PSD_NORMALIZATION
         self.spectrum_ax.set_title(f'Mean spectrum per ROI ({mode})')
-        for _, lines in self.rois:
+        for roi_number, (artist, lines) in enumerate(self.rois, 1):
+            color = self.colors[(roi_number - 1) % len(self.colors)]
+            if lines[0].roi_mask is None:
+                artist.set_edgecolor(color)
+            else:
+                overlay = np.array(artist.get_array())
+                overlay[lines[0].roi_mask, :3] = colormaps['tab10']((roi_number - 1) % 10)[:3]
+                artist.set_data(overlay)
             for line in lines:
                 entry = line.source_entry
+                line.set_color(color)
+                line.base_label = (f'ROI {roi_number}' if len(self.entries) == 1 else
+                                   f"ROI {roi_number} — {entry['label']}")
+                if line.roi_name:
+                    line.base_label += f' — {line.roi_name}'
                 x0, x1, y0, y1 = line.roi_bounds
                 frequency, psd, bin_sum, integral = prepare_roi_spectrum(
                     entry['spectrum'][:, y0:y1, x0:x1], entry['freq'], entry['fs'],
-                    pixelwise=pixelwise)
+                    pixelwise=pixelwise, mask=line.roi_mask)
                 line.spectrum_data = (frequency, psd)
                 line.set_label(line.base_label + f' | sum={bin_sum:.5g}, integral={integral:.5g}')
         if self.rois:
             self.spectrum_ax.legend(fontsize='small')
+        elif self.spectrum_ax.get_legend() is not None:
+            self.spectrum_ax.get_legend().remove()
         self.update_spectrum_scale()
 
     def select(self, start, end):
@@ -488,11 +669,26 @@ class App:
         y0, y1 = max(0, y0), min(ny, y1 + 1)
         if x1 <= x0 or y1 <= y0:
             return
-        roi_number = len(self.rois) + 1
         color = self.colors[len(self.rois) % len(self.colors)]
         rect = Rectangle((x0 - .5, y0 - .5), x1 - x0, y1 - y0,
                          edgecolor=color, facecolor='none', linewidth=2)
         self.image_ax.add_patch(rect)
+        self.add_roi(rect, (x0, x1, y0, y1), color)
+        self.update_roi_spectra()
+        self.canvas.draw_idle()
+
+    def add_mask_roi(self, bounds, mask, painted=False, name=None):
+        x0, x1, y0, y1 = bounds
+        color = self.colors[len(self.rois) % len(self.colors)]
+        overlay = np.zeros((*mask.shape, 4))
+        overlay[mask] = (*colormaps['tab10'](len(self.rois) % 10)[:3], .45)
+        artist = self.image_ax.imshow(
+            overlay, origin='upper', interpolation='nearest',
+            extent=(x0 - .5, x1 - .5, y1 - .5, y0 - .5), zorder=2)
+        self.add_roi(artist, bounds, color, mask, painted=painted, name=name)
+
+    def add_roi(self, artist, bounds, color, mask=None, painted=False, name=None):
+        roi_number = len(self.rois) + 1
         lines = []
         for i, entry in enumerate(self.entries):
             label = (f'ROI {roi_number}' if len(self.entries) == 1 else
@@ -501,14 +697,19 @@ class App:
                                           color=color, linestyle=['-', '--', '-.', ':'][i % 4],
                                           alpha=0.95, label=label)
             line.source_entry = entry
-            line.roi_bounds = (x0, x1, y0, y1)
+            line.roi_bounds = bounds
+            line.roi_mask = mask
+            line.roi_painted = painted
+            line.roi_name = name
             line.base_label = label
             lines.append(line)
-        self.rois.append((rect, lines))
-        self.update_roi_spectra()
-        self.canvas.draw_idle()
+        self.rois.append((artist, lines))
 
     def clear(self):
+        self.paint_previous = None
+        if self.paint_mask is not None:
+            self.paint_mask.fill(False)
+            self.paint_preview.set_data(np.zeros((*self.paint_mask.shape, 4)))
         for rect, lines in self.rois:
             rect.remove()
             for line in lines:
@@ -564,7 +765,7 @@ class FitDialog:
         symmetric = ttk.Checkbutton(body, text='Include symmetric negative range', variable=self.symmetric)
         symmetric.grid(row=5, column=0, columnspan=2, sticky='w')
         self.controls.append((symmetric, 'normal'))
-        ttk.Label(body, text=f'All spatial pixels · normalization: {PSD_NORMALIZATION} · DC excluded').grid(
+        ttk.Label(body, text=f'All spatial pixels · normalization: {PSD_NORMALIZATION} · DC included').grid(
             row=6, column=0, columnspan=2, pady=6)
         self.progress = ttk.Progressbar(body, mode='determinate')
         self.progress.grid(row=7, column=0, columnspan=2, sticky='ew')
