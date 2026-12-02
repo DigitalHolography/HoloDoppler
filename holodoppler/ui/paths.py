@@ -44,11 +44,17 @@ def appdata_root() -> Path:
 
 def app_settings_dir() -> Path:
     version_dir = re.sub(r"[^A-Za-z0-9_.-]+", "_", get_package_version()).strip("._")
-    return appdata_root() / APPDATA_SLUG / (version_dir or "dev")
+    base = appdata_root() / APPDATA_SLUG
+    if getattr(sys, "frozen", False):
+        base = base / "build"
+    return base / (version_dir or "dev")
 
 
 def legacy_app_settings_dir() -> Path:
-    return appdata_root() / APPDATA_SLUG / "current_version"
+    base = appdata_root() / APPDATA_SLUG
+    if getattr(sys, "frozen", False):
+        base = base / "build"
+    return base / "current_version"
 
 
 def parameters_dir() -> Path:

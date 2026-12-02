@@ -13,6 +13,17 @@ import pytest
 from holodoppler import logging as app_logging
 
 
+@pytest.mark.parametrize("frozen", [False, True])
+def test_log_path_separates_released_executable(monkeypatch, frozen):
+    monkeypatch.setattr(app_logging, "_log_path", None)
+    monkeypatch.setattr(app_logging, "get_version", lambda: "1.6")
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    path = app_logging.get_log_path()
+    expected = ("HoloDoppler", "build", "1.6", "logs", "holodoppler.log") if frozen else (
+        "HoloDoppler", "1.6", "logs", "holodoppler.log")
+    assert path.parts[-len(expected):] == expected
+
+
 @pytest.fixture
 def isolated_logging(monkeypatch, tmp_path):
     """Keep application handlers and exception hooks isolated from other tests."""

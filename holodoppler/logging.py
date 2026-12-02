@@ -58,7 +58,10 @@ def get_log_path() -> Path:
     except (OSError, ValueError, ImportError):
         app_version = "dev"
     version_dir = re.sub(r"[^A-Za-z0-9_.-]+", "_", app_version).strip("._") or "dev"
-    return base_dir / "HoloDoppler" / version_dir / "logs" / "holodoppler.log"
+    app_dir = base_dir / "HoloDoppler"
+    if getattr(sys, "frozen", False):
+        app_dir = app_dir / "build"
+    return app_dir / version_dir / "logs" / "holodoppler.log"
 
 
 def _stream_is_writable(stream: object) -> bool:

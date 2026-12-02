@@ -363,7 +363,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
         svd_summary["eigen_spectrogram"] = None
     holograms_f = svd_filter(
         backend.xp, backend.linalg, holograms.astype(xp.complex64, copy=False),
-        parameters["svd_threshold"],
+        parameters["svd_threshold"] if parameters.get("svd_filter", True) else -1,
         filter_mode=parameters["svd_filter_mode"],
         svd_inverse_selection=parameters.get("svd_inverse_selection", False),
         remove_dc=parameters["svd_remove_dc"],

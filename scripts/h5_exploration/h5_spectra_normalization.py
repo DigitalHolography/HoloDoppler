@@ -2,7 +2,7 @@
 import numpy as np
 
 
-PSD_NORMALIZATION = 'density'
+PSD_NORMALIZATION = 'num_freq'
 NORMALIZATIONS = ('none', 'num_freq', 'num_freq_squared', 'density', 'unit_area', 'peak')
 
 

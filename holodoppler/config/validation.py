@@ -245,6 +245,9 @@ def validate_main_parameters(parameters):
     if parameters.get("svd_filter_by_bloc_window_stride", 1) > parameters.get("svd_filter_by_bloc_window_size", 5):
         raise ValueError("svd_filter_by_bloc_window_stride must be <= svd_filter_by_bloc_window_size")
 
+    if not isinstance(parameters.get("svd_filter", True), bool):
+        raise TypeError("svd_filter must be a boolean")
+
     value = parameters.get("svd_threshold", 39)
     if not (isinstance(value, Real) and not isinstance(value, bool)):
         raise TypeError(

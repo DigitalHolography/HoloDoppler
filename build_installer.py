@@ -526,13 +526,13 @@ def _write_inno_script(app_version: str) -> Path:
         Name: "desktopicon"; Description: "{{cm:CreateDesktopIcon}}"; GroupDescription: "{{cm:AdditionalIcons}}"
 
         [Dirs]
-        Name: "{{userappdata}}\\{{#AppDataSlug}}\\{{#AppVersion}}"; Flags: uninsneveruninstall
-        Name: "{{userappdata}}\\{{#AppDataSlug}}\\{{#AppVersion}}\\logs"; Flags: uninsneveruninstall
-        Name: "{{userappdata}}\\{{#AppDataSlug}}\\{{#AppVersion}}\\parameters"; Flags: uninsneveruninstall
+        Name: "{{userappdata}}\\{{#AppDataSlug}}\\build\\{{#AppVersion}}"; Flags: uninsneveruninstall
+        Name: "{{userappdata}}\\{{#AppDataSlug}}\\build\\{{#AppVersion}}\\logs"; Flags: uninsneveruninstall
+        Name: "{{userappdata}}\\{{#AppDataSlug}}\\build\\{{#AppVersion}}\\parameters"; Flags: uninsneveruninstall
 
         [Files]
         Source: "{{#PayloadDir}}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
-        Source: "{{#ParametersDir}}\\*"; DestDir: "{{userappdata}}\\{{#AppDataSlug}}\\{{#AppVersion}}\\parameters"; Flags: ignoreversion onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall
+        Source: "{{#ParametersDir}}\\*"; DestDir: "{{userappdata}}\\{{#AppDataSlug}}\\build\\{{#AppVersion}}\\parameters"; Flags: ignoreversion onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall
 
         [Icons]
         Name: "{{autoprograms}}\\{{#AppShortcutName}}"; Filename: "{{app}}\\{{#AppExeName}}"; WorkingDir: "{{app}}"; IconFilename: "{{app}}\\{{#AppExeName}}"
@@ -613,7 +613,7 @@ def _run_release_smoke_test(
 
 def _verify_appdata_parameters(app_version: str) -> list[Path]:
     appdata = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-    parameters_dir = appdata / APPDATA_SLUG / app_version / "parameters"
+    parameters_dir = appdata / APPDATA_SLUG / "build" / app_version / "parameters"
     expected = sorted(path.name for path in _parameter_preset_files())
     missing = [name for name in expected if not (parameters_dir / name).is_file()]
     if missing:

@@ -43,6 +43,7 @@ svd_filter_by_bloc_window_stride: 1 # Window step in both axes; 1 to window size
 svd_filter_by_bloc_parallel: false # Process all windows together when true.
 svd_filter_by_bloc_mib_block_size: 8 # Temporary memory target; null batches all windows.
 svd_filter_by_bloc_threshold: 0 # Leading components removed; zero skips SVD.
+svd_filter: true # Enable main SVD filtering; false bypasses it, including DC and Nyquist removal.
 svd_threshold: 23
 svd_filter_mode: "number_of_values" # Options: "number_of_values", "amplitude_threshold", "effective_rank", "participation_ratio", "energy_fraction"
 svd_inverse_selection: false # Keep otherwise rejected modes (including Nyquist rejection) when true; DC removal is unchanged.

@@ -143,6 +143,12 @@ format. All `DEBUG`, `INFO`, `WARNING`, and `ERROR` messages are saved to:
 %APPDATA%\HoloDoppler\<version>\logs\holodoppler.log
 ```
 
+Starting with version 1.7, released Windows executables store settings, parameter
+presets, and logs in `%APPDATA%\HoloDoppler\build\<version>` (for example,
+`build\1.7`), separately from source runs. Earlier releases use
+`%APPDATA%\HoloDoppler\<version>`. The log file is `logs\holodoppler.log`
+inside the corresponding folder.
+
 To add messages to any processing file, import the shared logger and call the
 method that matches the message:
 

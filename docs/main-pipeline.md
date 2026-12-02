@@ -550,7 +550,12 @@ outputs:
 ```
 
 The `_time_projection` PNGs average the component-sum images across batches.
-Negative `svd_threshold` still disables filtering; requested diagnostics then use
+`svd_filter` defaults to `true`. Set `svd_filter: false` to bypass the main
+SVD filter, including its temporal/spatial DC removal and Nyquist rejection,
+without changing the threshold. Local block SVD and Gaussian-width SVD have
+their own independent switches. A zero threshold remains a valid filter setting.
+Negative `svd_threshold` also disables filtering for older parameter files.
+When filtering is disabled, requested diagnostics use
 uncentered input, with zero static projection and all components in dynamic.
 `svd_dc` is zero when temporal removal is disabled or the threshold is negative.
 `svd_dc_spatial` is omitted when the threshold is negative.

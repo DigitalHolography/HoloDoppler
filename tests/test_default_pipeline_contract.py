@@ -44,6 +44,30 @@ def cpu_backend():
     backend.set_backend(previous)
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_main_svd_toggle_controls_filtering_and_dc(monkeypatch, enabled):
+    frames = (np.random.default_rng(42).normal(size=(8, 3, 5)) + 4).astype(np.complex64)
+    monkeypatch.setattr(pipeline, "fresnel_transform", lambda *a, **k: frames.copy())
+    transform = Mock(wraps=pipeline.fourier_time_transform)
+    monkeypatch.setattr(pipeline, "fourier_time_transform", transform)
+    p = parameters(svd_filter=enabled, svd_threshold=2, svd_remove_dc=True,
+                   svd_remove_spatial_dc=True, svd_remove_nyquist_modes=True,
+                   outputs={"moment0": ["h5"]})
+    pipeline._process_batch(p, frames)
+    expected = pipeline.svd_filter(
+        np, backend.linalg, frames, 2 if enabled else -1,
+        remove_dc=True, remove_spatial_dc=True, remove_nyquist_modes=True)
+    np.testing.assert_allclose(transform.call_args.args[2], expected, atol=1e-5)
+    if not enabled:
+        np.testing.assert_array_equal(transform.call_args.args[2], frames)
+
+
+@pytest.mark.parametrize("value", [0, 1, "false", None])
+def test_svd_toggle_requires_boolean(value):
+    with pytest.raises(TypeError, match="svd_filter must be a boolean"):
+        validate_main_parameters(parameters(svd_filter=value))
+
+
 @pytest.mark.parametrize("temporal_dc", [False, True])
 @pytest.mark.parametrize("spatial_dc", [False, True])
 @pytest.mark.parametrize("threshold", [-1, 0, 2])

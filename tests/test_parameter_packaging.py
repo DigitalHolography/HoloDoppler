@@ -23,6 +23,33 @@ def preset(directory, contents="pipeline_name: default\n"):
     return file
 
 
+@pytest.mark.parametrize("frozen", [False, True])
+def test_release_settings_are_separate_from_source(tmp_path, monkeypatch, frozen):
+    monkeypatch.setattr(paths, "appdata_root", lambda: tmp_path)
+    monkeypatch.setattr(paths, "get_package_version", lambda: "1.6")
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    base = tmp_path / "HoloDoppler"
+    if frozen:
+        base /= "build"
+    assert paths.app_settings_dir() == base / "1.6"
+    assert paths.legacy_app_settings_dir() == base / "current_version"
+
+
+def test_installer_seeds_release_settings_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_installer, "_ensure_icon", lambda: tmp_path / "icon.ico")
+    monkeypatch.setattr(build_installer, "BUILD_DIR", tmp_path)
+    monkeypatch.setattr(build_installer, "INSTALLER_OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(build_installer, "GENERATED_ISS_FILE", tmp_path / "installer.iss")
+    script = build_installer._write_inno_script("1.6").read_text(encoding="utf-8")
+    assert '{userappdata}\\{#AppDataSlug}\\build\\{#AppVersion}\\parameters' in script
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    source = tmp_path / "source"
+    preset(source)
+    monkeypatch.setattr(build_installer, "PARAMETERS_DIR", source)
+    target = preset(tmp_path / "HoloDoppler" / "build" / "1.6" / "parameters")
+    assert build_installer._verify_appdata_parameters("1.6") == [target]
+
+
 def test_checkout_presets_do_not_depend_on_working_directory(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert paths.parameters_dir() == ROOT / "parameters"
