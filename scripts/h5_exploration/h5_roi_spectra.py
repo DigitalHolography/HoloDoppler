@@ -1,4 +1,5 @@
 """Tkinter H5 ROI spectrum viewer, including skip_every and fs comparisons."""
+import csv
 import json
 import queue
 import threading
@@ -232,11 +233,39 @@ def frequency_range_image(entry, lower, upper, symmetric=False, difference=False
     return np.divide(image, divisor, out=np.zeros_like(image), where=divisor != 0)
 
 
+def raw_moment_images(entry, lower, upper):
+    """Return raw sum(S * f**n) maps for n=0,1,2 over lower <= |f| <= upper.
+
+    Frequencies are signed Hz; DC is excluded. No display normalization,
+    bin-width factor, flat-field correction, or division by moment0 is applied.
+    Accumulate one plane at a time to avoid copying the full spectral volume.
+    """
+    if not np.isfinite([lower, upper]).all() or not 0 <= lower < upper:
+        raise ValueError('Enter finite frequency bounds with 0 <= minimum < maximum.')
+    frequency = np.fft.ifftshift(entry['freq'])
+    selected = ((np.abs(frequency) >= lower) & (np.abs(frequency) <= upper) &
+                (frequency != 0))
+    if not selected.any():
+        raise ValueError('The selected range contains no nonzero frequency bins.')
+    spectrum = entry['spectrum']
+    maps = {f'moment{order}': np.zeros(spectrum.shape[1:], dtype=np.float64)
+            for order in range(3)}
+    for index in np.flatnonzero(selected):
+        plane = np.asarray(spectrum[index], dtype=np.float64)
+        f = frequency[index]
+        maps['moment0'] += plane
+        maps['moment1'] += plane * f
+        maps['moment2'] += plane * (f * f)
+    return maps
+
+
 class FrequencyRangeDialog(simpledialog.Dialog):
-    def __init__(self, parent, entries, difference=False):
+    def __init__(self, parent, entries, difference=False, raw_moments=False):
         self.entries = entries
         self.difference = difference
-        super().__init__(parent, title=('PSD positive minus negative' if difference
+        self.raw_moments = raw_moments
+        super().__init__(parent, title=('Raw symmetric moments' if raw_moments else
+                                       'PSD positive minus negative' if difference
                                        else 'PSD frequency range'))
 
     def body(self, master):
@@ -247,9 +276,15 @@ class FrequencyRangeDialog(simpledialog.Dialog):
         self.lower.grid(row=0, column=1)
         self.upper.grid(row=1, column=1)
         self.lower.insert(0, '0')
-        self.upper.insert(0, f"{self.entries[0]['freq'].max():g}")
+        maximum = (np.abs(self.entries[0]['freq']).max() if self.raw_moments
+                   else self.entries[0]['freq'].max())
+        self.upper.insert(0, f'{maximum:g}')
         self.symmetric = tk.BooleanVar(value=True)
-        if self.difference:
+        if self.raw_moments:
+            tk.Label(master, text='Symmetric: minimum <= |f| <= maximum; DC excluded\n'
+                     'Raw sums: moment0 = sum(S), moment1 = sum(f S), moment2 = sum(f^2 S)'
+                     ).grid(row=2, column=0, columnspan=2)
+        elif self.difference:
             tk.Label(master, text='Positive [min, max] minus negative [-max, -min]; min >= 0'
                      ).grid(row=2, column=0, columnspan=2)
         else:
@@ -266,8 +301,11 @@ class FrequencyRangeDialog(simpledialog.Dialog):
         try:
             lower, upper = float(self.lower.get()), float(self.upper.get())
             index = self.sources.index(self.source.get())
-            image = frequency_range_image(self.entries[index], lower, upper,
-                                          self.symmetric.get(), difference=self.difference)
+            if self.raw_moments:
+                image = raw_moment_images(self.entries[index], lower, upper)
+            else:
+                image = frequency_range_image(self.entries[index], lower, upper,
+                                              self.symmetric.get(), difference=self.difference)
         except ValueError as exc:
             messagebox.showerror('Invalid frequency range', str(exc), parent=self)
             return False
@@ -328,6 +366,7 @@ class App:
         tk.Button(bar, text='Clear ROIs', command=self.clear).pack(side='left')
         self.fit_button = tk.Button(bar, text='Fit pixels', command=self.fit_pixels, state='disabled')
         self.fit_button.pack(side='left')
+        tk.Button(bar, text='Raw moments', command=self.raw_moments).pack(side='left')
         self.log_log = tk.BooleanVar(value=False)
         tk.Checkbutton(bar, text='Log-log', variable=self.log_log,
                        command=self.update_spectrum_scale).pack(side='left')
@@ -342,6 +381,8 @@ class App:
             tk.Radiobutton(paint_bar, text=tool, value=tool, variable=self.roi_tool,
                            command=self.update_roi_tool).pack(side='left')
         tk.Button(paint_bar, text='Import PNG masks', command=self.import_png_masks
+                  ).pack(side='left', padx=5)
+        tk.Button(paint_bar, text='Export spectra + ROI image', command=self.export_rois
                   ).pack(side='left', padx=5)
         tk.Label(paint_bar, text='Brush radius (pixels)').pack(side='left')
         self.brush_radius = tk.DoubleVar(value=5)
@@ -542,6 +583,61 @@ class App:
         if not self.entries:
             return
         FitDialog(self.root, tuple(self.entries))
+
+    def export_rois(self):
+        """Save all ROI curves as CSV and the current image with overlays as PNG."""
+        if not self.rois:
+            messagebox.showinfo('No ROIs', 'Select or import at least one ROI before exporting.',
+                                parent=self.root)
+            return
+        filename = filedialog.asksaveasfilename(
+            parent=self.root, title='Export spectra CSV and matching ROI PNG',
+            defaultextension='.csv', initialfile='roi_spectra.csv',
+            filetypes=[('CSV files', '*.csv')])
+        if not filename:
+            return
+        csv_path = Path(filename)
+        png_path = csv_path.with_suffix('.png')
+        if png_path.exists() and not messagebox.askyesno(
+                'Replace ROI image?', f'Replace existing image?\n{png_path}', parent=self.root):
+            return
+        try:
+            mode = ('pixelwise unit-area' if self.pixelwise_normalization.get()
+                    else PSD_NORMALIZATION)
+            with csv_path.open('w', newline='', encoding='utf-8') as output:
+                writer = csv.writer(output)
+                # One row per bin and curve supports datasets with different FFT grids.
+                writer.writerow(['roi', 'roi_name', 'dataset', 'source_path', 'normalization',
+                                 'x_start', 'x_stop', 'y_start', 'y_stop',
+                                 'frequency_hz', 'spectral_value'])
+                for number, (_, lines) in enumerate(self.rois, 1):
+                    for line in lines:
+                        entry = line.source_entry
+                        metadata = [number, line.roi_name or '', entry.get('label', ''),
+                                    str(entry.get('path', '')), mode, *line.roi_bounds]
+                        # Export every signed bin, including bins hidden by log-log axes.
+                        frequency, values = line.spectrum_data
+                        writer.writerows([*metadata, float(f), float(value)]
+                                         for f, value in zip(frequency, values))
+            self.canvas.draw()
+            bounds = self.image_ax.get_tightbbox(self.canvas.get_renderer())
+            bounds = bounds.transformed(self.fig.dpi_scale_trans.inverted()).padded(.1)
+            self.fig.savefig(png_path, dpi=200, bbox_inches=bounds)
+        except Exception as exc:
+            messagebox.showerror('Export failed', str(exc), parent=self.root)
+            return
+        messagebox.showinfo('Export complete', f'Saved:\n{csv_path}\n{png_path}', parent=self.root)
+
+    def raw_moments(self):
+        if not self.entries:
+            return
+        dialog = FrequencyRangeDialog(self.root, tuple(self.entries), raw_moments=True)
+        if dialog.result is None:
+            return
+        maps, lower, upper, _, index = dialog.result
+        description = (f"{self.entries[index]['label']}\n"
+                       f'{lower:g} <= |f| <= {upper:g} Hz; DC excluded; raw bin sums')
+        show_raw_moment_maps(self.root, maps, description)
 
     def update_roi_tool(self):
         if self.paint_previous is not None:
@@ -860,6 +956,30 @@ class FitDialog:
                                         parent=self.window)
         if self.running:
             self.window.after(100, self.poll)
+
+
+def show_raw_moment_maps(parent, maps, description):
+    window = tk.Toplevel(parent)
+    window.title('Raw symmetric moment images')
+    ttk.Label(window, text=description).pack(padx=10, pady=6)
+    figure = Figure(figsize=(15, 5), constrained_layout=True)
+    for order, ax in enumerate(figure.subplots(1, 3)):
+        values = np.ma.masked_invalid(maps[f'moment{order}'])
+        cmap = colormaps['RdBu_r' if order == 1 else 'viridis'].copy()
+        cmap.set_bad('lightgray')
+        image = ax.imshow(values, origin='upper', cmap=cmap)
+        if order == 1 and values.count():
+            limit = float(np.ma.max(np.ma.abs(values))) or 1.0
+            image.set_clim(-limit, limit)
+        units = ('stored power', 'stored power * Hz', 'stored power * Hz^2')[order]
+        figure.colorbar(image, ax=ax, label=units)
+        ax.set_title(f'Raw moment{order}')
+        ax.set_xlabel('x (pixel)')
+        ax.set_ylabel('y (pixel)')
+    canvas = FigureCanvasTkAgg(figure, master=window)
+    canvas.get_tk_widget().pack(fill='both', expand=True)
+    NavigationToolbar2Tk(canvas, window)
+    canvas.draw_idle()
 
 
 def show_fit_maps(parent, maps, description):

@@ -17,7 +17,9 @@ use power weighted by signed frequencies in Hz to the corresponding order.
 With 64 frames, `[[4, 31], [33, 60]]` retains bins 4–30 and 33–59. Set these
 ranges to fit any changed window size. A positive `svd_filter` rejects the
 largest modes, a negative value rejects the smallest, and zero bypasses SVD.
-Explicit DC subtraction is disabled. PCA mode exports `pca_sum` and its flatfielded counterpart `pca_sum_ff`. Component
+Explicit DC subtraction is disabled. 
+
+PCA mode exports `pca_sum` and its flatfielded counterpart `pca_sum_ff`. Component
 magnitudes are summed over `pca_index_range` in ascending eigenvalue order.
 
 Optional autofocus averages the first group's Fresnel subaperture images before
