@@ -13,9 +13,11 @@ uv.lock
 
 /debug_outputs
 /temp
+/outputs
 
 .debug_paths.json
 .local
+
 
 .test-access-check
 .pytest_cache
