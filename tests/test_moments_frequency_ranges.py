@@ -46,6 +46,35 @@ def parameters(**changes):
     return p
 
 
+@pytest.mark.parametrize('live', [False, True])
+@pytest.mark.parametrize('ecc', [False, True])
+@pytest.mark.parametrize('only_moment2', [False, True])
+def test_explicit_moment2_range_h5_exports(tmp_path, monkeypatch, live, ecc, only_moment2):
+    frames = np.random.default_rng(42).random((16, 6, 10)).astype(np.float32)
+    reader = SimpleNamespace(file_path=tmp_path / 'input.raw', extension='.raw', total_frames=16,
+        read_frames=lambda first_frame, batch_size, **kwargs: frames[first_frame:first_frame + batch_size].copy())
+    monkeypatch.setattr(main_default, 'FileReader', lambda _: reader)
+    monkeypatch.setattr(main_default, 'register_with_ecc', lambda values, **kwargs: np.zeros((len(values), 12)))
+    monkeypatch.setattr(main_default, 'apply_ecc_registration',
+                        lambda values, *args, **kwargs: np.roll(values, 1, axis=-1))
+    rules = ({'moment2_range_0_0_250': ['h5']} if only_moment2 else
+             {'moment[012]_range_*': ['h5'], 'averaged_spectrogram': ['h5']})
+    p = parameters(live_saving=live, image_registration_with_ecc=ecc, outputs=rules,
+                   num_saving_workers=0)
+    expected = [main_default._process_batch(p, frames[start:start + 8]) for start in (0, 8)]
+    main_default.process(reader.file_path, p)
+    with h5py.File(next(tmp_path.rglob('*_output.h5'))) as handle:
+        assert 'HD_parameters' in handle
+        keys = [key for key in handle if '_range_' in key and not key.endswith('_time_projection')]
+        assert len(keys) == (1 if only_moment2 else 6)
+        assert 'moment2_range_0_0_250' in keys
+        for key in keys:
+            values = np.stack([batch[key] for batch in expected])
+            if ecc:
+                values = np.roll(values, 1, axis=-1)
+            np.testing.assert_allclose(handle[key][:], values)
+
+
 @pytest.mark.parametrize("backend_name", ["numpy", "cupy"])
 def test_range_moments_match_signed_psd_integrals(monkeypatch, backend_name):
     if backend_name == "cupy" and not backend._cupy_usable():
@@ -62,7 +91,7 @@ def test_range_moments_match_signed_psd_integrals(monkeypatch, backend_name):
     freqs = np.fft.fftfreq(8, 1 / 500)
     for index, (low, high) in enumerate(p["moments_frequency_ranges"]):
         mask = (abs(freqs) > low) & (abs(freqs) < high)
-        for order in (0, 1):
+        for order in (0, 1, 2):
             expected = (psd[mask] * freqs[mask, None, None] ** order).sum(axis=0)
             name = f"moment{order}_range_{index}_{low}_{high}"
             np.testing.assert_allclose(backend.to_numpy(result[name]), expected)
@@ -126,7 +155,7 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
             assert not any("_range_" in key for key in handle)
             assert handle["moment0"].shape == (2, 10, 10)
         arrays = {key: np.asarray(value) for key, value in captured.items()}
-        assert len(arrays) == 6
+        assert len(arrays) == 8
         assert not any(key.startswith("moment1ff") for key in arrays)
         for key, value in arrays.items():
             assert value.shape == (2, 10, 10)
@@ -136,13 +165,13 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
     for key in snapshots[0]:
         np.testing.assert_allclose(snapshots[0][key], snapshots[1][key])
     if ecc:
-        assert len(ecc_calls) == 26  # Four moments, six range maps, and three SVD maps per run.
+        assert len(ecc_calls) == 30  # Four moments, eight range maps, and three SVD maps per run.
     captured.clear()
     main_default.preview(reader.file_path, p)
     path = next(tmp_path.rglob("preview_output.h5"))
     with h5py.File(path) as handle:
         assert not any("_range_" in key for key in handle)
-    assert len(captured) == 6
+    assert len(captured) == 8
     assert not any(key.startswith("moment1ff") for key in captured)
     assert captured["moment0ff_range_0_0_250"].shape == (10, 10)
     assert not list(path.parent.parent.rglob("moment1ff*"))

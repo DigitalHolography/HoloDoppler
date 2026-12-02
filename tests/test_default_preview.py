@@ -83,7 +83,7 @@ def test_preview_matches_reference_passed_to_process(tmp_path, monkeypatch, prop
 
 @pytest.mark.parametrize('key', ['moment0', 'moment0ff', 'moment1', 'moment2', 'gaussian_width',
     'pca_sum_ff', 'band_0_0_200', 'band_1_200_400', 'moment0_range_0_0_300',
-    'moment1_range_0_0_300', 'moment0ff_range_0_0_300', '_directional_Doppler_pos',
+    'moment1_range_0_0_300', 'moment2_range_0_0_300', 'moment0ff_range_0_0_300', '_directional_Doppler_pos',
     '_directional_Doppler_neg', '_color_Doppler_low', '_color_Doppler_high',
     'missing', 'spectrum_line', 'sh_psd', 'pca_sum'])
 @pytest.mark.parametrize('welch', [False, True])

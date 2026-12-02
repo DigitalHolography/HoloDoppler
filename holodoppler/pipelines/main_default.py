@@ -146,7 +146,7 @@ def _reference_output_key(parameters, result):
         available.add(f"band_{index}_{low}_{high}")
     for index, (low, high) in enumerate(parameters.get("moments_frequency_ranges") or ()):
         available.update(f"{name}_range_{index}_{low}_{high}"
-                         for name in ("moment0", "moment1", "moment0ff"))
+                         for name in ("moment0", "moment1", "moment2", "moment0ff"))
     return key if key in available else "moment0ff"
 
 
@@ -198,7 +198,7 @@ def _reference_from_psd(parameters, psd, target):
             return {target: image / count if count else xp.full_like(image, xp.nan)}
     for index, (low, high) in enumerate(parameters.get("moments_frequency_ranges") or ()):
         if target.endswith(f"_range_{index}_{low}_{high}"):
-            order = 1 if target.startswith("moment1_") else 0
+            order = int(target[6]) if target.startswith(("moment1_", "moment2_")) else 0
             image = selected_moment(low, high, order)
             return {target: flatfield(image) if target.startswith("moment0ff_") else image}
     raise ValueError(f"Unsupported registration image: {target}")
@@ -490,10 +490,10 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
     for k, (f1, f2) in enumerate(parameters.get("moments_frequency_ranges") or ()):
         if "outputs" in parameters and not any(
             _output_needed(parameters, f"{name}_range_{k}_{f1}_{f2}")
-            for name in ("moment0", "moment1", "moment0ff")
+            for name in ("moment0", "moment1", "moment2", "moment0ff")
         ):
             continue
-        band_moments = _band_moments(psd, fs, f1, f2, [0, 1])
+        band_moments = _band_moments(psd, fs, f1, f2, [0, 1, 2])
         for order, image in enumerate(band_moments):
             suffix = f"range_{k}_{f1}_{f2}"
             output_dict[f"moment{order}_{suffix}"] = image
@@ -954,7 +954,7 @@ def _process_one_batch(
 
             if (
                 key in {"cumsum", "neg_spectral_entropy", "gaussian_width", "moment0ff", "moment0", "moment1", "moment2", "sh_psd", "pca_sum", "pca_sum_ff", "pc_sum_static", "pc_sum_dynamic", "svd_dc"}
-                or key.startswith(("moment0_range_", "moment1_range_", "moment0ff_range_"))
+                or key.startswith(("moment0_range_", "moment1_range_", "moment2_range_", "moment0ff_range_"))
                 or "band_" in key or key in {"_color_Doppler_low", "_color_Doppler_high",
                            "_directional_Doppler_pos", "_directional_Doppler_neg"}
             ):
@@ -1274,7 +1274,7 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
             check_cancelled(progress_callback)
             if (
                 key in {"cumsum", "neg_spectral_entropy", "gaussian_width", "moment0ff", "moment0", "moment1", "moment2", "pca_sum", "pca_sum_ff", "pc_sum_static", "pc_sum_dynamic", "svd_dc"}
-                or key.startswith(("moment0_range_", "moment1_range_", "moment0ff_range_"))
+                or key.startswith(("moment0_range_", "moment1_range_", "moment2_range_", "moment0ff_range_"))
                 or "band_" in key or key in {"_color_Doppler_low", "_color_Doppler_high",
                                             "_directional_Doppler_pos", "_directional_Doppler_neg"}
             ):

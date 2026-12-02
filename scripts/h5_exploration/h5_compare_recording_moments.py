@@ -23,6 +23,27 @@ Mask order within each set does not matter: filename tags identify the ROI.
 Default tags are retinal_arteries, retinal_veins, and choroidal_arteries.
 Use repeated --roi-tag options for custom tags. Missing ROIs are marked as
 unavailable; duplicate or ambiguous tag matches are rejected.
+
+Saved moment1 band traces are plotted when available. Estimator signals use
+pixelwise f_avg=m1/m0, f_rms=sqrt(m2/m0), sigma_proxy=sqrt(m2/mean_xy(m0)),
+and mu_proxy=m1/mean_xy(m0), followed by an ROI mean. The full-image m0 mean
+is recalculated each frame. Additional figures subtract a Telea-inpainted
+background under the union of that recording's masks (--inpaint-radius, pixels).
+The inpainted background itself is also averaged within each ROI and plotted
+as roi_<estimator>_inpainted_background PNG/EPS figures.
+Invalid pixels are omitted from ROI means; unavailable data are annotated.
+
+Required processing YAML (merge into the existing outputs mapping)::
+
+    moments_frequency_ranges: [[1000, 6000], [6000, 18500], [18500, 37000], [37000, 51000]]
+    outputs:
+      averaged_spectrogram: [h5]
+      moment0: [h5]
+      "moment[012]_range_*": [h5]
+      "moment*_time_projection": []  # Optional: these are not needed by this script.
+
+Previously processed files without moment2 ranges still provide m1-based
+estimators; reprocessing with moment2 exports enables f_rms and sigma_proxy.
 """
 
 import argparse
@@ -70,7 +91,12 @@ ROI_TAGS = ['retinal_arteries', 'retinal_veins', 'choroidal_arteries']
 FREQUENCY_BANDS_HZ = [[1000,6000], [1000,6000], [6000,18500], [18500,37000], [37000,51000]]
 MOMENT_MODE = 'moment0'
 SPECTRUM_SCALE = 'loglog'
+INPAINT_RADIUS = 3.0
 MODES = ('moment0', 'moment1', 'moment2', 'moment1_absolutehz')
+ESTIMATOR_REQUIREMENTS = {
+    'f_avg': (0, 1), 'f_rms': (0, 2),
+    'sigma_proxy': (0, 2), 'mu_proxy': (0, 1),
+}
 
 
 def prepare_mask_sets(filepaths, shared_masks, mask_sets=None, tags=ROI_TAGS):
@@ -146,11 +172,12 @@ def load_mask(path, shape):
         return mask
 
 
-def matching_moment(handle, parameters, band):
+def matching_moment(handle, parameters, band, order=0):
     """Match numeric bounds, never assume that the range index is zero."""
     low, high = band
+    base = f'moment{order}'
     for name in sorted(handle):
-        match = re.fullmatch(r'moment0_range_\d+_([^_]+)_([^_]+)', name)
+        match = re.fullmatch(rf'{base}_range_\d+_([^_]+)_([^_]+)', name)
         if match:
             try:
                 bounds = tuple(map(float, match.groups()))
@@ -158,14 +185,122 @@ def matching_moment(handle, parameters, band):
                 continue
             if bounds == (low, high):
                 return name
-    if 'moment0' in handle:
+    if base in handle:
         try:
             bounds = (float(parameters['low_freq']), float(parameters['high_freq']))
         except (KeyError, TypeError, ValueError):
             return None
         if bounds == (low, high):
-            return 'moment0'
+            return base
     return None
+
+
+def roi_means(image, masks):
+    """Finite-pixel means; empty or missing ROIs produce NaN without warnings."""
+    values = np.full(len(masks), np.nan)
+    for r, mask in enumerate(masks):
+        if mask is not None:
+            selected = image[mask]
+            selected = selected[np.isfinite(selected)]
+            if selected.size:
+                values[r] = selected.mean(dtype=np.float64)
+    return values
+
+
+def estimator_maps(moments):
+    """Calculate pixelwise estimators before any ROI averaging, in Hz."""
+    if 0 not in moments:
+        return {}
+    m0 = moments[0]
+    # A nonfinite full-image input makes the full-image normalization unavailable.
+    mean_m0 = m0.mean(dtype=np.float64) if np.isfinite(m0).all() else np.nan
+    maps = {}
+    for name, requirements in ESTIMATOR_REQUIREMENTS.items():
+        if not all(order in moments for order in requirements):
+            continue
+        numerator = moments[requirements[1]]
+        denominator = mean_m0 if name in ('mu_proxy', 'sigma_proxy') else m0
+        valid = np.isfinite(m0) & np.isfinite(numerator) & np.isfinite(denominator) & (denominator > 0)
+        result = np.full(m0.shape, np.nan)
+        with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
+            np.divide(numerator, denominator, out=result, where=valid)
+            if name in ('f_rms', 'sigma_proxy'):
+                result[result < 0] = np.nan
+                np.sqrt(result, out=result)
+        result[~np.isfinite(result)] = np.nan
+        maps[name] = result
+    return maps
+
+
+def inpaint_estimator(image, combined_mask, radius=INPAINT_RADIUS):
+    """Fill ROI union and nonfinite pixels using only finite background support."""
+    import cv2
+
+    if not np.isfinite(radius) or radius <= 0:
+        raise ValueError('Inpainting radius must be finite and positive.')
+    masked = combined_mask | ~np.isfinite(image)
+    if masked.all():
+        return np.full(image.shape, np.nan)
+    if not masked.any():
+        return image.copy()
+    source = np.where(masked, 0, image).astype(np.float32)
+    filled = cv2.inpaint(source, masked.astype(np.uint8), radius, cv2.INPAINT_TELEA)
+    # Preserve the original precision and values outside the filled region.
+    return np.where(masked, filled, image).astype(np.float64)
+
+
+def estimator_difference(image, background):
+    """Simple subtraction; kept separate for future difference schemes."""
+    return image - background
+
+
+def trace_payload(values, parameters, dataset):
+    stride = parameters.get('batch_stride')
+    timed = isinstance(stride, (int, float)) and np.isfinite(stride) and stride > 0
+    time = np.arange(values.shape[1], dtype=float)
+    if timed:
+        time *= stride / float(parameters['sampling_freq'])
+    return dict(values=values, time=time, timed=timed, dataset=dataset)
+
+
+def load_band_signals(handle, parameters, band, masks, shape, radius):
+    """Stream aligned moments frame by frame and keep only ROI curves."""
+    names = {order: matching_moment(handle, parameters, band, order) for order in range(3)}
+    datasets = {order: handle[name] for order, name in names.items() if name is not None}
+    for order, data in datasets.items():
+        if data.ndim != 3 or data.shape[1:] != shape or data.shape[0] == 0:
+            raise ValueError(f'{handle.filename}: band {band}, {names[order]} must have shape '
+                             f'(nt, {shape[0]}, {shape[1]}).')
+    if len({data.shape for data in datasets.values()}) > 1:
+        raise ValueError(f'{handle.filename}: band {band} has incompatible moment shapes: '
+                         + ', '.join(f'{names[o]}={d.shape}' for o, d in datasets.items()))
+    moment_curves = {order: np.full((len(masks), data.shape[0]), np.nan)
+                     for order, data in datasets.items() if order in (0, 1)}
+    available = [name for name, required in ESTIMATOR_REQUIREMENTS.items()
+                 if all(order in datasets for order in required)]
+    nt = next(iter(datasets.values())).shape[0] if datasets else 0
+    raw = {name: np.full((len(masks), nt), np.nan) for name in available}
+    backgrounds = {name: np.full((len(masks), nt), np.nan) for name in available}
+    corrected = {name: np.full((len(masks), nt), np.nan) for name in available}
+    combined_mask = np.zeros(shape, dtype=bool)
+    for mask in masks:
+        if mask is not None:
+            combined_mask |= mask
+    for t in range(nt):
+        moments = {order: np.asarray(data[t], dtype=np.float64) for order, data in datasets.items()}
+        for order, values in moment_curves.items():
+            values[:, t] = roi_means(moments[order], masks)
+        for name, image in estimator_maps(moments).items():
+            raw[name][:, t] = roi_means(image, masks)
+            background = inpaint_estimator(image, combined_mask, radius)
+            backgrounds[name][:, t] = roi_means(background, masks)
+            corrected[name][:, t] = roi_means(estimator_difference(image, background), masks)
+    traces = {order: trace_payload(values, parameters, names[order])
+              for order, values in moment_curves.items()}
+    raw = {name: trace_payload(values, parameters, name) for name, values in raw.items()}
+    backgrounds = {name: trace_payload(values, parameters, name) for name, values in backgrounds.items()}
+    corrected = {name: trace_payload(values, parameters, name) for name, values in corrected.items()}
+    return traces, raw, corrected, backgrounds
 
 
 def fold_spectrum(values, fs):
@@ -178,8 +313,10 @@ def fold_spectrum(values, fs):
     return np.arange(n // 2 + 1) * (fs / n), folded
 
 
-def load_recording(filepath, mask_paths, bands, mode='moment0'):
+def load_recording(filepath, mask_paths, bands, mode='moment0', inpaint_radius=INPAINT_RADIUS):
     validate_bands(bands)
+    if not np.isfinite(inpaint_radius) or inpaint_radius <= 0:
+        raise ValueError('Inpainting radius must be finite and positive.')
     if mode not in MODES:
         raise ValueError(f'Unknown moment mode: {mode}')
     path = resolve_h5(filepath)
@@ -206,31 +343,26 @@ def load_recording(filepath, mask_paths, bands, mode='moment0'):
             for r, mask in enumerate(masks):
                 if mask is not None:
                     roi_spectra[r, k] = plane[mask].mean()
-        traces = []
+        traces, moment1_traces = [], []
+        estimator_traces = {name: [] for name in ESTIMATOR_REQUIREMENTS}
+        background_traces = {name: [] for name in ESTIMATOR_REQUIREMENTS}
+        corrected_traces = {name: [] for name in ESTIMATOR_REQUIREMENTS}
         for band in bands:
-            name = matching_moment(handle, parameters, band)
-            if name is None:
-                traces.append(None)
-                continue
-            data = handle[name]
-            if data.ndim != 3 or data.shape[1:] != shape or data.shape[0] == 0:
-                raise ValueError(f'{path}: {name} must have shape (nt, {shape[0]}, {shape[1]}).')
-            values = np.full((len(masks), data.shape[0]), np.nan)
-            for t in range(data.shape[0]):
-                plane = np.asarray(data[t], dtype=np.float64)
-                for r, mask in enumerate(masks):
-                    if mask is not None:
-                        values[r, t] = plane[mask].mean()
-            stride = parameters.get('batch_stride')
-            timed = (isinstance(stride, (int, float)) and np.isfinite(stride) and stride > 0)
-            time = np.arange(data.shape[0], dtype=float)
-            if timed:
-                time *= stride / float(parameters['sampling_freq'])
-            traces.append(dict(values=values, time=time, timed=timed, dataset=name))
+            moments, raw, corrected, backgrounds = load_band_signals(
+                handle, parameters, band, masks, shape, inpaint_radius)
+            traces.append(moments.get(0))
+            moment1_traces.append(moments.get(1))
+            for name in ESTIMATOR_REQUIREMENTS:
+                estimator_traces[name].append(raw.get(name))
+                background_traces[name].append(backgrounds.get(name))
+                corrected_traces[name].append(corrected.get(name))
     return dict(path=path, label=Path(filepath).stem, fs=fs, skip=skip,
                 original_fs=float(parameters['sampling_freq']), images=images,
                 mask_paths=list(mask_paths),
                 selections=selections, traces=traces,
+                moment1_traces=moment1_traces, estimator_traces=estimator_traces,
+                corrected_traces=corrected_traces,
+                background_traces=background_traces,
                 spectra=[fold_spectrum(values, fs) for values in roi_spectra])
 
 
@@ -239,6 +371,36 @@ def row_label(entry):
     if entry['skip'] != 1:
         label += f"\nsubsampled: {entry['original_fs']:.10g}/{entry['skip']:g}"
     return label
+
+
+def plot_signal_grid(entries, bands, roi_labels, series, title, ylabel):
+    """Plot ROI curves for one quantity, with recordings in rows and bands in columns."""
+    import matplotlib.pyplot as plt
+
+    figure, axes = plt.subplots(len(entries), len(bands), squeeze=False,
+        figsize=(4.5 * len(bands), 3.2 * len(entries)), layout='constrained')
+    for i, entry in enumerate(entries):
+        for j, (low, high) in enumerate(bands):
+            ax = axes[i, j]
+            ax.set_title(f'{low:g} < |f| < {high:g} Hz')
+            trace = series(entry)[j]
+            if trace is None:
+                ax.text(.5, .5, 'Required moment datasets unavailable', ha='center',
+                        wrap=True, transform=ax.transAxes)
+                ax.set_xlabel('Time unavailable')
+            else:
+                for r, label in enumerate(roi_labels):
+                    values = trace['values'][r]
+                    suffix = (' (mask unavailable)' if entry['mask_paths'][r] is None else
+                              ' (no valid values / background support)' if not np.isfinite(values).any() else '')
+                    ax.plot(trace['time'], values, color=plt.get_cmap('tab20')(r % 20),
+                            label=Path(label).stem + suffix)
+                ax.set_xlabel('Elapsed batch-start time (s)' if trace['timed'] else 'Sample index')
+                ax.legend(fontsize=8, framealpha=1)
+            ax.set_ylabel((row_label(entry) + '\n' if j == 0 else '') + ylabel)
+            ax.grid(True)
+    figure.suptitle(title)
+    return figure
 
 
 def plot_figures(entries, bands, mask_paths, mode='moment0', scale='loglog'):
@@ -255,8 +417,8 @@ def plot_figures(entries, bands, mask_paths, mode='moment0', scale='loglog'):
         figsize=(4.5 * columns, 3.5 * rows), layout='constrained')
     trace_fig, trace_axes = plt.subplots(rows, columns, squeeze=False,
         figsize=(4.5 * columns, 3.2 * rows), layout='constrained')
-    spectrum_fig, spectrum_axes = plt.subplots(rows, len(mask_paths), squeeze=False,
-        figsize=(4.5 * len(mask_paths), 3.2 * rows), layout='constrained')
+    spectrum_fig, spectrum_axes = plt.subplots(rows, 1, squeeze=False,
+        figsize=(7, 3.2 * rows), layout='constrained')
     colors = [plt.get_cmap('tab20')(r % 20) for r in range(len(mask_paths))]
     for j, (low, high) in enumerate(bands):
         finite = [e['images'][j][np.isfinite(e['images'][j])] for e in entries
@@ -299,28 +461,47 @@ def plot_figures(entries, bands, mask_paths, mode='moment0', scale='loglog'):
             tx.set_ylabel((row_label(entry) + '\n' if j == 0 else '') + 'ROI mean moment0')
             tx.grid(True)
     for i, entry in enumerate(entries):
+        ax = spectrum_axes[i, 0]
+        if scale == 'loglog':
+            ax.set_xscale('log')
+            ax.set_yscale('log')
         for r, path in enumerate(mask_paths):
-            ax = spectrum_axes[i, r]
             frequency, power = entry['spectra'][r]
             valid = np.isfinite(power)
             if scale == 'loglog':
                 valid &= (frequency > 0) & (power > 0)
-                ax.set_xscale('log')
-                ax.set_yscale('log')
+            label = Path(path).stem
             if valid.any():
-                ax.plot(frequency[valid], power[valid], color=colors[r])
+                ax.plot(frequency[valid], power[valid], color=colors[r], label=label)
             else:
                 message = ('ROI mask unavailable' if entry['mask_paths'][r] is None
                            else 'No plottable spectrum values')
-                ax.text(.5, .5, message, ha='center', transform=ax.transAxes)
-            ax.set_title(Path(path).stem)
-            ax.set_xlabel('|Frequency| (Hz)')
-            ax.set_ylabel((row_label(entry) + '\n' if r == 0 else '') + 'Raw folded ROI power')
-            ax.grid(True, which='both')
+                ax.plot([], [], color=colors[r], label=f'{label} ({message})')
+        ax.set_title(row_label(entry))
+        ax.set_xlabel('|Frequency| (Hz)')
+        ax.set_ylabel('Raw folded ROI power')
+        ax.legend(fontsize=8, framealpha=1)
+        ax.grid(True, which='both')
     image_fig.suptitle(f'Raw {mode}; DC excluded; shared color scale per band')
     trace_fig.suptitle('ROI means of saved band moment0 time series')
     spectrum_fig.suptitle('ROI spectra; positive and negative power summed')
-    return dict(moment_images=image_fig, roi_time_traces=trace_fig, roi_spectra=spectrum_fig)
+    figures = dict(moment_images=image_fig, roi_time_traces=trace_fig, roi_spectra=spectrum_fig)
+    if any(trace is not None for entry in entries for trace in entry['moment1_traces']):
+        figures['roi_moment1_time_traces'] = plot_signal_grid(entries, bands, mask_paths,
+            lambda entry: entry['moment1_traces'], 'ROI means of saved band moment1 time series',
+            'ROI mean moment1')
+    for name in ESTIMATOR_REQUIREMENTS:
+        figures[f'roi_{name}'] = plot_signal_grid(entries, bands, mask_paths,
+            lambda entry, name=name: entry['estimator_traces'][name],
+            f'{name}: pixelwise estimator averaged within each ROI', f'ROI mean {name} (Hz)')
+        figures[f'roi_{name}_minus_inpainted'] = plot_signal_grid(entries, bands, mask_paths,
+            lambda entry, name=name: entry['corrected_traces'][name],
+            f'{name} minus Telea-inpainted background: ROI mean', f'ROI mean difference (Hz)')
+        figures[f'roi_{name}_inpainted_background'] = plot_signal_grid(entries, bands, mask_paths,
+            lambda entry, name=name: entry['background_traces'][name],
+            f'{name}: Telea-inpainted background averaged within each ROI',
+            f'ROI mean background {name} (Hz)')
+    return figures
 
 
 def save_figures(figures, output_dir):
@@ -348,6 +529,8 @@ def main(argv=None):
     parser.add_argument('--moment', choices=MODES, default=MOMENT_MODE)
     parser.add_argument('--scale', choices=('linear', 'loglog'), default=SPECTRUM_SCALE)
     parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--inpaint-radius', type=float, default=INPAINT_RADIUS,
+                        help='Telea inpainting radius in pixels (default: %(default)s)')
     parser.add_argument('--no-show', action='store_true')
     args = parser.parse_args(argv)
     paths, masks, bands = args.filepaths or FILEPATHS, args.mask or MASK_PATHS, args.band or FREQUENCY_BANDS_HZ
@@ -355,6 +538,8 @@ def main(argv=None):
         parser.error('Supply at least one recording, or edit FILEPATHS.')
     try:
         validate_bands(bands)
+        if not np.isfinite(args.inpaint_radius) or args.inpaint_radius <= 0:
+            raise ValueError('Inpainting radius must be finite and positive.')
         mask_sets = args.mask_set
         if mask_sets is None and args.mask is None and MASK_PATHS_BY_RECORDING:
             configured = {Path(p).expanduser().resolve(): values
@@ -372,7 +557,7 @@ def main(argv=None):
         entries = []
         for path, recording_masks in zip(paths, aligned_masks):
             print(f'Loading {path}', flush=True)
-            entries.append(load_recording(path, recording_masks, bands, args.moment))
+            entries.append(load_recording(path, recording_masks, bands, args.moment, args.inpaint_radius))
         figures = plot_figures(entries, bands, roi_labels, args.moment, args.scale)
         output = args.output_dir or Path.cwd() / 'outputs' / 'spectrogram moments figures'
         for path in save_figures(figures, output):
