@@ -6,7 +6,7 @@ from math import ceil
 def composite_band(xp, gaussian_filter, psd, f1, f2, fs, gaussian_width):
     """MATLAB composite integration, adapted to frequency-first power spectra.
 
-    Integrate magnitudes over positive bins round(f1*N/fs)+1 through
+    Integrate power (abs(complex spectrum)**2) over positive bins round(f1*N/fs)+1 through
     round(f2*N/fs), inclusive in MATLAB indexing, then divide by the
     Gaussian background. Use half-up rounding for nonnegative frequencies.
     """
@@ -14,7 +14,7 @@ def composite_band(xp, gaussian_filter, psd, f1, f2, fs, gaussian_width):
     limit = ceil(n / 2)
     first = max(1, min(int(f1 * n / fs + .5) + 1, limit))
     last = max(1, min(int(f2 * n / fs + .5), limit))
-    image = xp.sum(xp.sqrt(xp.maximum(psd[first - 1:last], 0)), axis=0)
+    image = xp.sum(psd[first - 1:last], axis=0)
     width = max(gaussian_width, 20.)
     background = gaussian_filter(image, width, mode="nearest",
                                  truncate=ceil(2 * width) / width)
