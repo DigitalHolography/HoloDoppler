@@ -164,7 +164,8 @@ def test_unclipped_rgb_is_averaged_before_display_clipping(tmp_path, monkeypatch
     with saving.OutputClass(reader, {}, custom_path=tmp_path / "output") as destination:
         for index, frame in enumerate(video):
             destination.add("color_Doppler_image", frame, index)
-    np.testing.assert_array_equal(np.array(Image.open(destination.target_dir / "png/color_Doppler_image.png")), expected)
+    with Image.open(destination.target_dir / "png/input_HD_color_Doppler_image.png") as image:
+        np.testing.assert_array_equal(np.array(image), expected)
     with h5py.File(destination.target_dir / "h5/output_output.h5") as handle:
         assert "color_Doppler_image" not in handle
 
@@ -231,7 +232,7 @@ def test_default_doppler_video_average_and_preview(tmp_path, monkeypatch, square
             assert "moment0" in handle
         outputs = {}
         for name in ("color_Doppler_image", "directional_Doppler_image"):
-            image = np.array(Image.open(path.parent.parent / "png" / f"{name}.png"))
+            image = np.array(Image.open(path.parent.parent / "png" / f"input_HD_{name}.png"))
             assert image.shape == (10 if square else 6, 10, 3)
             outputs[name] = image
         snapshots.append(outputs)
@@ -243,7 +244,7 @@ def test_default_doppler_video_average_and_preview(tmp_path, monkeypatch, square
         assert "color_Doppler_image" not in handle
         assert "directional_Doppler_image" not in handle
     for name in ("color_Doppler_image", "directional_Doppler_image"):
-        image = np.array(Image.open(preview_path.parent.parent / "png" / f"{name}.png"))
+        image = np.array(Image.open(preview_path.parent.parent / "png" / f"input_HD_{name}.png"))
         assert image.shape == (10 if square else 6, 10, 3)
 
 
@@ -270,7 +271,7 @@ def test_float_rgb_average_preserves_sub_byte_values(tmp_path, monkeypatch):
     with saving.OutputClass(reader, {}, custom_path=tmp_path / "output") as destination:
         for index, frame in enumerate(video):
             destination.add("directional_Doppler_image", frame, index)
-    actual = np.array(Image.open(destination.target_dir / "png/directional_Doppler_image.png"))
+    actual = np.array(Image.open(destination.target_dir / "png/input_HD_directional_Doppler_image.png"))
     np.testing.assert_array_equal(actual, np.ones((6, 10, 3), np.uint8))
     with h5py.File(destination.target_dir / "h5/output_output.h5") as handle:
         assert "directional_Doppler_image" not in handle
@@ -297,13 +298,14 @@ def test_doppler_rgb_real_encoder_round_trip(tmp_path):
             output.add_batch({"color_Doppler_image": frame, "directional_Doppler_image": frame}, index)
     for name in ("color_Doppler_image", "directional_Doppler_image"):
         for fmt in ("avi", "mp4"):
-            with imageio.get_reader(str(output.target_dir / fmt / f"{name}.{fmt}")) as video:
+            with imageio.get_reader(str(output.target_dir / fmt / f"input_HD_{name}.{fmt}")) as video:
                 first, second = video.get_data(0), video.get_data(1)
             assert first.shape == second.shape == (6, 10, 3)
             assert first[..., 0].mean() > first[..., 2].mean() + 100
             assert second[..., 2].mean() > second[..., 0].mean() + 100
-        np.testing.assert_array_equal(np.array(Image.open(output.target_dir / "png" / f"{name}.png")),
-                                      saving.cast_png_data((red.astype(float) + blue) / 2))
+        with Image.open(output.target_dir / "png" / f"input_HD_{name}.png") as image:
+            np.testing.assert_array_equal(np.array(image),
+                                          saving.cast_png_data((red.astype(float) + blue) / 2))
 
 
 @pytest.mark.parametrize("name", ["color_Doppler_image", "directional_Doppler_image"])

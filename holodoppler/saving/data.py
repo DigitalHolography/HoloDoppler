@@ -255,23 +255,6 @@ def get_git_version() -> str:
         return "Not Available"
 
 
-def save_version_files(target_dir: Path) -> None:
-    """Save version.txt and git_version.txt."""
-    target_dir = Path(target_dir)
-    version = f"py{get_version()}"
-    git_commit = get_git_version()
-
-    (target_dir / "version.txt").write_text(
-        version + "\n",
-        encoding="utf-8",
-    )
-    (target_dir / "git_version.txt").write_text(
-        f"Git commit: {git_commit}\n"
-        f"Version: {version}\n",
-        encoding="utf-8",
-    )
-
-
 def save_metadata(
     target_dir: Path,
     file_reader: Any = None,
@@ -281,51 +264,45 @@ def save_metadata(
     target_dir = Path(target_dir)
     json_dir = ensure_directory(target_dir / "json")
     yaml_dir = ensure_directory(target_dir / "yaml")
+    file_path = getattr(file_reader, "file_path", None)
+    stem = Path(file_path).stem if file_path is not None else None
+
+    def write_metadata(suffix: str, value: Any, *, without_stem: str) -> None:
+        name = f"{stem}_{suffix}" if stem is not None else without_stem
+        save_json_and_yaml(
+            json_dir / f"{name}.json",
+            yaml_dir / f"{name}.yaml",
+            value,
+        )
 
     if parameters is not None:
-        save_json_and_yaml(
-            json_dir / "parameters_holodoppler.json",
-            yaml_dir / "parameters_holodoppler.yaml",
-            parameters,
-        )
+        write_metadata("HD_parameters", parameters, without_stem="parameters_holodoppler")
 
     if file_reader is not None:
         if getattr(file_reader, "extension", None) == ".holo":
             footer = getattr(file_reader, "footer", None)
             if footer is not None:
-                save_json_and_yaml(
-                    json_dir / "holovibes_footer.json",
-                    yaml_dir / "holovibes_footer.yaml",
-                    footer,
-                )
+                write_metadata("HV_footer", footer, without_stem="holovibes_footer")
 
             header = getattr(file_reader, "header", None)
             if header is not None:
                 if is_dataclass(header):
                     header = asdict(header)
-                save_json_and_yaml(
-                    json_dir / "holovibes_header.json",
-                    yaml_dir / "holovibes_header.yaml",
-                    header,
-                )
+                write_metadata("HV_header", header, without_stem="holovibes_header")
         if getattr(file_reader, "extension", None) == ".cine":
             header = getattr(file_reader, "header", None)
             if header is not None:
                 if is_dataclass(header):
                     header = asdict(header)
-                save_json_and_yaml(
-                    json_dir / "cine_metadata.json",
-                    yaml_dir / "cine_metadata.yaml",
-                    header,
-                )
-
-    save_version_files(target_dir)
+                write_metadata("HD_cine_metadata", header, without_stem="cine_metadata")
 
 
 def save_csv_outputs(
     target_dir: Path,
-    output: dict[str, Any]
-    ):
+    output: dict[str, Any],
+    *,
+    filename_prefix: str = "",
+):
     """
     Save coefs/registration outputs to CSV.
 
@@ -337,7 +314,7 @@ def save_csv_outputs(
         if value is None or not policy.is_csv_output(name):
             continue
         try:
-            path = csv_dir / f"{name}.csv"
+            path = csv_dir / f"{filename_prefix}{name}.csv"
             save_csv(path, value)
             logger.info(f"Saved CSV: {path}")
         except Exception as exc:
