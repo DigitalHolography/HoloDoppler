@@ -208,6 +208,21 @@ them. Previously computed DV analyses are not recalculated. This supplies manual
 segmentation inputs; it does not generate DopplerView topology or analysis results.
 The original HD file is never modified.
 
+## 3. Run the tests
+
+Install the `dev` extra for pytest and run these commands from the repository root.
+
+```bash
+# HDF5 exploration tools only
+python -m pytest tests/analysis
+
+# Main application only
+python -m pytest tests --ignore=tests/analysis
+
+# Both suites
+python -m pytest tests
+```
+
 ## License
 
 This project is licensed under the GNU General Public License v3.0 only. See [LICENSE](LICENSE).

@@ -10,12 +10,12 @@ import pytest
 
 
 spec = importlib.util.spec_from_file_location(
-    'h5_compare_spectra', Path(__file__).resolve().parents[1] / 'scripts/h5_exploration/h5_compare_spectra.py')
+    'h5_compare_spectra', Path(__file__).resolve().parents[2] / 'scripts/h5_exploration/h5_compare_spectra.py')
 viewer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(viewer)
 
 roi_spec = importlib.util.spec_from_file_location(
-    'h5_roi_spectra', Path(__file__).resolve().parents[1] / 'scripts/h5_exploration/h5_roi_spectra.py')
+    'h5_roi_spectra', Path(__file__).resolve().parents[2] / 'scripts/h5_exploration/h5_roi_spectra.py')
 roi_viewer = importlib.util.module_from_spec(roi_spec)
 roi_spec.loader.exec_module(roi_viewer)
 

@@ -13,7 +13,7 @@ import pytest
 
 
 spec = importlib.util.spec_from_file_location('recording_moments',
-    Path(__file__).resolve().parents[1] / 'scripts/h5_exploration/h5_compare_recording_moments.py')
+    Path(__file__).resolve().parents[2] / 'scripts/h5_exploration/h5_compare_recording_moments.py')
 viewer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(viewer)
 
