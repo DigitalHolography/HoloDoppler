@@ -16,7 +16,6 @@ from pathlib import Path
 APP_NAME = "HoloDoppler"
 APP_EXE_NAME = f"{APP_NAME}.exe"
 APP_PUBLISHER = "HoloDoppler"
-APPDATA_SLUG = "HoloDoppler"
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 PACKAGE_DIR = PROJECT_ROOT / "holodoppler"
@@ -157,7 +156,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--verify-installer",
         action="store_true",
-        help="Install the generated setup silently, optionally run smoke tests, then uninstall it.",
+        help="Install and uninstall the setup silently, with optional smoke tests. Requires an elevated terminal.",
     )
     parser.add_argument(
         "--smoke-holo",
@@ -494,9 +493,7 @@ def _write_inno_script(app_version: str) -> Path:
         #define AppShortcutName "{_iss_string(f"{APP_NAME} {app_version}")}"
         #define VersionInfoVersion "{_iss_string(_version_info_version(app_version))}"
         #define AppPublisher "{_iss_string(APP_PUBLISHER)}"
-        #define AppDataSlug "{_iss_string(APPDATA_SLUG)}"
         #define PayloadDir "{_iss_string(PAYLOAD_DIR)}"
-        #define ParametersDir "{_iss_string(PARAMETERS_DIR)}"
         #define OutputDir "{_iss_string(INSTALLER_OUTPUT_DIR)}"
         #define AppIcon "{_iss_string(icon_file)}"
 
@@ -506,7 +503,12 @@ def _write_inno_script(app_version: str) -> Path:
         AppVersion={{#AppVersion}}
         AppVerName={{#AppShortcutName}}
         AppPublisher={{#AppPublisher}}
-        DefaultDirName={{localappdata}}\\Programs\\{{#AppBaseName}}\\{{#AppVersion}}
+        DefaultDirName={{autopf}}\\{{#AppBaseName}}\\{{#AppVersion}}
+        #if Ver >= EncodeVer(6, 3, 0, 0)
+        ArchitecturesInstallIn64BitMode=x64compatible
+        #else
+        ArchitecturesInstallIn64BitMode=x64
+        #endif
         DefaultGroupName={{#AppShortcutName}}
         DisableProgramGroupPage=yes
         OutputDir={{#OutputDir}}
@@ -514,7 +516,7 @@ def _write_inno_script(app_version: str) -> Path:
         Compression=lzma2
         SolidCompression=yes
         WizardStyle=modern
-        PrivilegesRequired=lowest
+        PrivilegesRequired=admin
         SetupIconFile={{#AppIcon}}
         UninstallDisplayName={{#AppShortcutName}}
         UninstallDisplayIcon={{app}}\\{{#AppExeName}}
@@ -525,14 +527,8 @@ def _write_inno_script(app_version: str) -> Path:
         [Tasks]
         Name: "desktopicon"; Description: "{{cm:CreateDesktopIcon}}"; GroupDescription: "{{cm:AdditionalIcons}}"
 
-        [Dirs]
-        Name: "{{userappdata}}\\{{#AppDataSlug}}\\{{#AppVersion}}"; Flags: uninsneveruninstall
-        Name: "{{userappdata}}\\{{#AppDataSlug}}\\{{#AppVersion}}\\logs"; Flags: uninsneveruninstall
-        Name: "{{userappdata}}\\{{#AppDataSlug}}\\{{#AppVersion}}\\parameters"; Flags: uninsneveruninstall
-
         [Files]
         Source: "{{#PayloadDir}}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
-        Source: "{{#ParametersDir}}\\*"; DestDir: "{{userappdata}}\\{{#AppDataSlug}}\\{{#AppVersion}}\\parameters"; Flags: ignoreversion onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall
 
         [Icons]
         Name: "{{autoprograms}}\\{{#AppShortcutName}}"; Filename: "{{app}}\\{{#AppExeName}}"; WorkingDir: "{{app}}"; IconFilename: "{{app}}\\{{#AppExeName}}"
@@ -616,14 +612,13 @@ def _run_release_smoke_test(
     return expected
 
 
-def _verify_appdata_parameters(app_version: str) -> list[Path]:
-    appdata = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-    parameters_dir = appdata / APPDATA_SLUG / app_version / "parameters"
+def _verify_installed_parameters(install_dir: Path) -> list[Path]:
+    parameters_dir = install_dir / "parameters"
     expected = sorted(path.name for path in _parameter_preset_files())
     missing = [name for name in expected if not (parameters_dir / name).is_file()]
     if missing:
         raise RuntimeError(
-            "Installer did not seed the expected AppData parameter files:\n"
+            "Installer did not include the expected parameter presets:\n"
             + "\n".join(str(parameters_dir / name) for name in missing)
         )
     return [parameters_dir / name for name in expected]
@@ -651,7 +646,7 @@ def _verify_installer(
     try:
         _run_command(install_command)
         verified_files: list[Path] = []
-        verified_parameters = _verify_appdata_parameters(app_version)
+        verified_parameters = _verify_installed_parameters(install_dir)
         tests = ["install", "ffmpeg"]
         if smoke_inputs is not None:
             verified_files = _run_release_smoke_test(
