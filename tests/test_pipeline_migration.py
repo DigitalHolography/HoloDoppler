@@ -204,10 +204,10 @@ def test_default_pipeline_uses_main_validation(tmp_path, monkeypatch, changes, m
 def test_shared_input_does_not_apply_default_validation(tmp_path, monkeypatch, name):
     reader, _ = reader_for(tmp_path, np.ones((4, 3, 4), np.float32))
     monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
-    p = parameters(name, pixel_pitch="unused default-only setting")
+    p = parameters(name, registration_image=123)
     prepared_reader, resolved = pipeline.prepare_input(reader.file_path, p)
     assert prepared_reader is reader
-    assert resolved["pixel_pitch"] == p["pixel_pitch"]
+    assert resolved["registration_image"] == 123
 
 
 def test_ui_uses_canonical_presets():

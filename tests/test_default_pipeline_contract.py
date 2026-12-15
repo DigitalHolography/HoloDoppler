@@ -379,6 +379,7 @@ def test_pca_sum_averages_full_packets_before_svd(monkeypatch):
     {"pca_compute": True, "pca_time_window": 32},
 ])
 def test_invalid_pca_parameters(updates):
+    updates = {"pca_compute": True, **updates}
     with pytest.raises((TypeError, ValueError), match="pca_"):
         validate_main_parameters(parameters(**updates))
 

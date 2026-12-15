@@ -19,7 +19,8 @@ def test_canonical_files_match_pipelines():
 
 @pytest.mark.parametrize("name", VALIDATORS)
 def test_complete_parameters(name):
-    overrides = dict(pipeline_name=name, z=.1, sampling_freq=40000, pixel_pitch=(1e-6, 1e-6))
+    overrides = dict(pipeline_name=name, spatial_propagation="Fresnel", high_freq=18000,
+                     wavelength=852e-9, z=.1, sampling_freq=40000, pixel_pitch=(1e-6, 1e-6))
     p = prepare_parameters(overrides, SimpleNamespace(extension=".raw"))
     assert p["pipeline_name"] == name
     module = "sliding_shack_hart" if name == "sliding_shack_hartmann" else name

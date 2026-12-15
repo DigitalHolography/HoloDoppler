@@ -2,7 +2,7 @@ pipeline_name: "sliding_shack_hartmann"
 
 # backend management
 backend: "auto" # auto, numpy (CPU), or cupy (GPU; falls back to CPU if unavailable)
-numpy_num_workers: 8 # CPU workers; 0 or 1 runs sequentially
+numpy_num_workers: 8 # Nonnegative CPU worker count. 0 or 1 runs sequentially.
 cupy_async: true # GPU pipeline: overlap reading, uploads, computation, and downloads. (cupy)
 cupy_prefetch_depth: 4 # Maximum admitted batches; >= 1. Larger values use more RAM/VRAM. (cupy)
 svd_block_size_mib: null # 8 # Target MiB per SVD pixel-block work array (main filtering and sequential SH); null processes all pixels at once.
@@ -10,26 +10,26 @@ shack_hartmann_sub_aps_process: "parallel" # "sequential": lower RAM/VRAM; "para
 
 # saving management
 live_saving: true # false saves all outputs after processing; ECC still buffers when true.
-num_saving_workers: 0
+num_saving_workers: 0 # Nonnegative worker count. 0 saves synchronously.
 saving_queue_depth: null # Outstanding batches/jobs, including active writes; null = twice the worker count.
 
 # Core parameters
-batch_size: 256
-first_frame: 0
-batch_stride: 256
-end_frame: -1 # -1 means process all frames
-sh_time_accumulation: 4 # number of repetition of sh at each batch
+batch_size: 256 # Positive number of selected frames per batch.
+first_frame: 0 # Zero-based first source frame, >= 0.
+batch_stride: 256 # Positive step between batch starts in source frames.
+end_frame: -1 # Exclusive source frame limit. -1 or 0 reads through the last frame.
+sh_time_accumulation: 4 # Positive number of batches retained for wavefront estimation.
 
 # Propagation parameters
 spatial_propagation: "use_holovibes" # Options: "Fresnel" or "AngularSpectrum"
 z: "use_holovibes" # Propagation distance in meters
-wavelength: "use_holovibes" # Wavelength in meters
-pixel_pitch: "use_holovibes" # Pixel pitch in meters [y, x]
+wavelength: "use_holovibes" # Positive wavelength in meters after metadata resolution.
+pixel_pitch: "use_holovibes" # Two positive pixel pitches [y, x] in meters after metadata resolution.
 Fresnel_use_ouput_kernel: false # Fresnel specific. Use output kernel for Fresnel transform
 
 # Filtering 2D frequencies
 filter2d: true
-filter2d_low: 0.03
+filter2d_low: 0.03 # Finite nonnegative cutoff when filter2d is enabled.
 
 # SVD filtering
 svd_threshold: 0
@@ -39,17 +39,17 @@ svd_remove_dc: true
 svd_filtering: true
 
 # Temporal sampling
-sampling_freq: "use_holovibes" # Sampling frequency in Hz
-low_freq: 6000 # Low frequency cutoff in Hz
-high_freq: 18300 # Exclusive upper cutoff in Hz, nyquist (exclude Nyquist), or end (include Nyquist).
+sampling_freq: "use_holovibes" # Positive sampling rate in Hz after metadata resolution.
+low_freq: 6000 # Inclusive lower cutoff in Hz, 0 <= low_freq < high_freq.
+high_freq: 18300 # Exclusive upper cutoff in Hz above low_freq. nyquist excludes the Nyquist bin and end includes it.
 
 # Frequency bands for different cutoffs of the psd in Hz. It will give the average of the psd in the symmetric frequency range
-frequency_bands:
+frequency_bands: # Pairs in Hz with 0 <= low < high.
   - [3000, 9000]
   - [9000, 18000]
 
 # Image registration
-registration_flatfield_gw: 35.0 # Gaussian width for flatfield normalization
+registration_flatfield_gw: 35.0 # Nonnegative Gaussian width for flatfield normalization.
 
 # Image registration Live
 image_registration: true
@@ -70,24 +70,29 @@ contrast_gamma: 1.0
 shack_hartmann_image: "moment0" # "moment0": SVD/frequency power; "pca_sum": PCA magnitude sum without SVD/frequency filtering.
 shack_hartmann_pca_index_range: [0, 16] # PCA components [start, end), ascending eigenvalues; end <= frames used for SH/autofocus.
 shack_hartmann: true # Enable Live (every batch) Shack-Hartmann processing
-shack_hartmann_nx_subap: 5 # Number of subapertures in X
-shack_hartmann_ny_subap: 5 # Number of subapertures in Y
+shack_hartmann_nx_subap: 5 # Positive number of subapertures along X.
+shack_hartmann_ny_subap: 5 # Positive number of subapertures along Y.
 shack_hartmann_svd_threshold: 10
 shack_hartmann_svd_regularization: 1.0e-12 # SVD covariance diagonal regularization; 0 disables it.
-shack_hartmann_pupil_threshold: 2.0 # Rejection of the side sub images if they are too
+shack_hartmann_pupil_threshold: 2.0 # Threshold for rejecting dim subaperture images.
 shack_hartmann_deviation_threshold: 10.0 # Max displacement accepted in number of the std
 shack_hartmann_shifts_pixel_range_threshold: 1000.0 # Max displacement accepted in pixels
 shack_hartmann_graph_laplacian: true # Use graph Laplacian method
 shack_hartmann_zernike_fit: true # Other option is shack_hartmann_southwell_integration but not really implemented yet because it is not stable
-shack_hartmann_zernike_fit_modes: [4,5,6] # Number of the Zernike modes to use in the fit in Null ordering
+shack_hartmann_zernike_fit_modes: [4,5,6] # Integer indices of the Zernike modes to fit.
 
-registration_ref_batch_size: null
-svd_effective_rank_multiplier: 1.0
-svd_participation_ratio_multiplier: 1.0
-svd_energy_fraction: 0.9
+registration_ref_batch_size: null # Positive reference frame count. null inherits batch_size.
+svd_effective_rank_multiplier: 1.0 # Nonnegative multiplier. Remove ceil(multiplier * entropy effective rank) modes.
+svd_participation_ratio_multiplier: 1.0 # Nonnegative multiplier. Remove ceil(multiplier * participation ratio) modes.
+svd_energy_fraction: 0.9 # Fraction of covariance energy removed in energy_fraction mode, in (0, 1].
 skip_every: null
-registration_radius: 0.8
+registration_radius: 0.8 # Nonnegative mask radius. 0 disables the mask.
 registration_sub_pixel: true
 image_registration_with_ecc: false
-registration_ecc_radius: 0.8
-registration_ecc_min_threshold: 0.7
+registration_ecc_radius: 0.8 # Nonnegative ECC mask radius.
+registration_ecc_min_threshold: 0.7 # Minimum ECC correlation in [-1, 1].
+
+# Shared Shack-Hartmann autofocus
+shack_hartmann_autofocus: false
+shack_hartmann_autofocus_batch_size: 256 # Positive frame count.
+shack_hartmann_autofocus_z4_threshold_rad: null # Reject fits above this positive absolute Z4 limit in radians. null disables the limit.

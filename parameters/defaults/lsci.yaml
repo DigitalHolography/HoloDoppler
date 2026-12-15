@@ -2,7 +2,7 @@ pipeline_name: "lsci"
 
 # backend management
 backend: "auto" # auto, numpy (CPU), or cupy (GPU; falls back to CPU if unavailable)
-numpy_num_workers: 8 # CPU workers; 0 or 1 runs sequentially
+numpy_num_workers: 8 # Nonnegative CPU worker count. 0 or 1 runs sequentially.
 cupy_async: true # GPU pipeline: overlap reading, uploads, computation, and downloads. (cupy)
 cupy_prefetch_depth: 4 # Maximum admitted batches; >= 1. Larger values use more RAM/VRAM. (cupy)
 
@@ -10,25 +10,26 @@ cupy_prefetch_depth: 4 # Maximum admitted batches; >= 1. Larger values use more 
 h5_datasets: [] # Optional H5 contrast outputs: [MEAN, RATIO, STD]. These are produced by LSCI.
 live_saving: true # false saves all outputs after processing; ECC still buffers when true.
 h5compression: null # HDF5 gzip level: 0 disables compression; 1-9 compress numerical outputs.
-overwrite_option: "erase"
-num_saving_workers: 2
+overwrite_option: "erase" # overwrite, erase or archive_old.
+num_saving_workers: 2 # Nonnegative worker count. 0 saves synchronously.
 saving_queue_depth: null # Outstanding batches/jobs, including active writes; null = twice the worker count.
 
 # Core parameters
-first_frame: 0
-end_frame: -1 # -1 means process all frames
+first_frame: 0 # Zero-based first source frame, >= 0.
+end_frame: -1 # Exclusive source frame limit. -1 or 0 reads through the last frame.
 
 # LSCI calculations
-lsci_time_window_size: 32
-lsci_time_window_stride: 32
+lsci_time_window_size: 32 # Positive number of frames per window.
+lsci_time_window_stride: 32 # Positive step between windows in source frames.
 
-lsci_pixel_window_size: 5
-lsci_pixel_window_boundary_mode: "reflect"
+lsci_pixel_window_size: 5 # Positive odd spatial window size in pixels.
+lsci_pixel_window_boundary_mode: "reflect" # reflect, constant, nearest, mirror or wrap.
 lsci_pixel_window_boundary_cval: 0.0
 
 image_registration_with_ecc: false
 square: false
 skip_every: null
 image_registration: false
-registration_ecc_radius: 0.8
-registration_ecc_min_threshold: 0.7
+registration_ecc_radius: 0.8 # Nonnegative ECC mask radius.
+registration_ecc_min_threshold: 0.7 # Minimum ECC correlation in [-1, 1].
+resize_averaged_images: false # Double the dimensions of time-average PNG images when enabled.

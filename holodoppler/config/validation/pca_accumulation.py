@@ -1,13 +1,20 @@
 from numbers import Integral
 
+from .common import (
+    integer, validate_batching, validate_saving, validate_exports,
+    validate_registration, validate_propagation, validate_memory_budget,
+)
+
 
 def validate(parameters):
-    for key in ("batch_size", "accumulation", "batch_stride"):
-        value = parameters[key]
-        if isinstance(value, bool) or not isinstance(value, Integral):
-            raise TypeError(f"{key} must be a positive integer")
-        if value <= 0:
-            raise ValueError(f"{key} must be positive")
+    validate_batching(parameters)
+    validate_saving(parameters)
+    validate_exports(parameters)
+    validate_propagation(parameters)
+    validate_registration(parameters, reference=False)
+    if parameters["image_registration"]:
+        validate_memory_budget(parameters, "registration_block_size_mib")
+    integer(parameters, "accumulation")
     bounds = parameters["pca_range"]
     if (not isinstance(bounds, (list, tuple)) or len(bounds) != 2
             or any(isinstance(v, bool) or not isinstance(v, Integral) for v in bounds)):

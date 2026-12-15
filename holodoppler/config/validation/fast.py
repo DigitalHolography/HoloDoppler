@@ -1,6 +1,8 @@
 from math import isfinite
 from numbers import Integral, Real
 
+from .common import validate_frames, validate_compression
+
 
 FFT_MAPS = ("moment0", "moment1", "moment2", "moment0ff")
 PCA_MAPS = ("pca_sum", "pca_sum_ff")
@@ -43,6 +45,9 @@ def _frequency_slices(ranges, size):
 
 def validate(p):
     from holodoppler.saving.default_output import validate_outputs
+
+    validate_frames(p)
+    validate_compression(p)
     size = _integer(p["time_window"], "time_window", 1)
     _integer(p["accu"], "accu", 1)
     mode = p["mode"]

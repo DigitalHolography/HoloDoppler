@@ -32,6 +32,7 @@ def parameters():
 @pytest.mark.parametrize('value', [0, -1, float('nan'), float('inf'), True, 'eight'])
 def test_reject_invalid_memory_budgets(parameters, key, value):
     parameters[key] = value
+    parameters["image_registration"] = True
     with pytest.raises((TypeError, ValueError), match=key):
         validate_main_parameters(parameters)
 
@@ -45,6 +46,7 @@ def test_reject_invalid_regularization(parameters, value):
 
 @pytest.mark.parametrize('value', [0, -1, 1.5, True, None, 6])
 def test_reject_invalid_local_svd_stride(parameters, value):
+    parameters['svd_filter_by_bloc'] = True
     parameters['svd_filter_by_bloc_window_stride'] = value
     with pytest.raises((TypeError, ValueError), match='svd_filter_by_bloc_window_stride'):
         validate_main_parameters(parameters)

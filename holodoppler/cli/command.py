@@ -51,6 +51,9 @@ def _run_pipeline(
             f"Available pipeline names: {list(pipelines.keys())}"
         )
 
+    if not isinstance(parameters["pipeline_name"], str):
+        raise ValueError("pipeline_name must be a string")
+
     if mode == PipelineMode.PREVIEW:
         pipeline_name = f"{PREVIEW_PREFIX}{parameters['pipeline_name']}"
     else:
