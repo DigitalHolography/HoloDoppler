@@ -245,8 +245,7 @@ unvignetted field for arbitrary distances or input spectra.
    remain unchanged; strides larger than the segment length leave gaps.
 7. **Directional intermediates:** optional positive/negative maps are zeroth
    moments (sums of power) over directional PSD bins, with energy-preserving
-   flat-field normalization. The existing inclusive directional bin intervals
-   are preserved; they differ from the strict moment-band mask below.
+   flat-field normalization. DC belongs to the nonnegative map only.
 8. **Moments and bands:** reduce selected frequency bins into spatial maps.
 9. **Flat-field correction:** `moment0ff = moment0 / gaussian_filter(moment0, sigma)`,
    returning zero wherever the blurred denominator is zero (also for extra ranges).
@@ -254,8 +253,35 @@ unvignetted field for arbitrary distances or input spectra.
     `moment0ff` and apply it to the selected scalar maps, Doppler intermediates, and
     retained PSD. Save the shift as `registration`.
 
-The main frequency mask uses **strict** bounds:
-`low_freq < abs(f) < high_freq`; omitting `high_freq` removes the upper bound.
+### Frequency bounds in YAML
+
+All Hz bands include the lower cutoff and exclude the upper cutoff.
+Moments, band power, negative spectral entropy and directional Doppler select
+`low <= abs(f) < high`. Color Doppler uses `low <= f < high` on nonnegative bins.
+Adjacent bands therefore count their shared boundary exactly once.
+
+```yaml
+low_freq: 0
+high_freq: end
+frequency_bands: [[0, 3000], [3000, nyquist]]
+moments_frequency_ranges: [[0, end]]
+color_Doppler_low_frequency_band: [0, 3000]
+color_Doppler_high_frequency_band: [3000, nyquist]
+directional_Doppler_frequency_band: [0, end]
+```
+
+- `nyquist` resolves to `sampling_freq / skip_every / 2` after metadata loading.
+  The upper cutoff excludes the even-length FFT bin at negative Nyquist.
+- `end` resolves to the next representable number above Nyquist. It includes
+  that bin once, in the negative directional map. Odd-length FFTs have no
+  Nyquist bin, so the two keywords select the same bins.
+- Both keywords also work for `compute_gaussian_width_prefilter_max_freq`.
+  A null directional band still inherits the main band. The fast pipeline's
+  `frequency_ranges` use raw FFT indices and keep their own half-open convention.
+
+Saved range names use resolved numeric cutoffs. Use output globs when
+processing recordings with different sampling rates.
+
 Frequencies retain their signs in the moment calculation:
 
 ```text
@@ -281,7 +307,7 @@ additional calibration and conventions outside this function.
 | `spectrograms` | Spatially resized, frequency-selected and frequency-binned PSD per batch |
 | `averaged_spectrogram` | Full PSD averaged over the number of completed batches |
 | `registration`, `registration_ecc` | Translation shifts and optional ECC transformations |
-| `color_Doppler_image` | RGB composite from Gaussian-normalized low/high positive-frequency magnitude bands |
+| `color_Doppler_image` | RGB composite from Gaussian-normalized low/high nonnegative-frequency power bands |
 | `directional_Doppler_image` | HSV-derived RGB encoding of positive/negative spectrum maps |
 | `directional_Doppler_m0_positive`, `directional_Doppler_m0_negative` | Separate grayscale M0+/M0− maps used by the directional composite |
 | `shack_hartmann_*` | Optional wavefront, subaperture, coefficient and shift diagnostics |
@@ -291,11 +317,9 @@ to `(max(H,W), max(H,W))`, then renders color/directional composites and removes
 their internal intermediates. This stretches rectangular maps; it is not padding.
 The default color mode decorrelation-stretches `[high, low, low]`; an alternative
 uses Lab color with `moment0` lightness.
-Each color band sums spectral magnitudes over MATLAB-style bins
-`round(low*N/fs)+1:round(high*N/fs)`, clamped to `1:ceil(N/2)`.
+Each color band sums power from the FFT or Welch PSD.
 Its Gaussian background uses `max(registration_flatfield_gw, 20)` with
-replicate padding; zero backgrounds produce zero. With Welch enabled,
-magnitudes are obtained from the square root of the Welch power spectrum.
+replicate padding. Zero backgrounds produce zero.
 
 ECC runs after all batches on the CPU, using the first computed `moment0ff` as
 reference. It can follow translation registration if both are enabled. It warps
@@ -392,37 +416,32 @@ zero-denominator flat-field division, configurable temporal FFT, amplitude-based
 directional power, and internal moment-name translation. Remaining observations
 come from code review, not scientific validation against experimental recordings.
 
-1. **Directional bin boundaries differ from moment bands.** Directional maps now
-   sum the same PSD as the moments, including optional corner compensation, but
-   retain inclusive, one-based-derived bin intervals. These can include DC at low
-   cutoffs, whereas moment masks use strict `fftfreq` bounds. Agree on the scientific
-   binning convention before changing these boundaries.
-2. **Moments are raw sums.** Signed `moment1` cancellation, unnormalized `moment2`,
+1. **Moments are raw sums.** Signed `moment1` cancellation, unnormalized `moment2`,
    and the distinction between band means and moment sums need to remain explicit
    in the output contract and metadata.
-3. **There are two orchestration implementations.** `core/pipeline.py` provides
+2. **There are two orchestration implementations.** `core/pipeline.py` provides
    setup, accumulation, ECC and saving for other pipelines. The default pipeline
    still owns its own orchestration for GPU aggregation and delayed color rendering.
    Default preview and process share local setup and validation helpers without
    importing `core.pipeline`.
-4. **Output meaning is encoded in strings and dimensions.** Registration, resizing
+3. **Output meaning is encoded in strings and dimensions.** Registration, resizing
    and saving independently infer semantics from keys and shapes. An output
    specification with axes, spatial/temporal role, registration policy and export
    formats would make additions safer. Generic saving shape inference can confuse
    a grayscale stack of width 3 or 4 with a color image.
-5. **Preview and full processing offer different guarantees.** Preview does not
+4. **Preview and full processing offer different guarantees.** Preview does not
    verify explicit-reference alignment, ECC, or spectrogram binning. Shared setup
    and finalization with an explicit preview policy would reduce drift.
-6. **Configuration is mutable and inconsistently defaulted.** Metadata resolution
+5. **Configuration is mutable and inconsistently defaulted.** Metadata resolution
    can change the caller's dictionary. Validation sometimes checks a default
    without inserting it, while processing later indexes the key directly. Build a
    complete resolved configuration once. Legacy spellings such as
    `Fresnel_use_ouput_kernel` and `save_spectograms` also remain.
-7. **Memory and time behavior can surprise users.** ECC buffers all outputs even
+6. **Memory and time behavior can surprise users.** ECC buffers all outputs even
    with live saving; video playback FPS is independent of acquisition cadence.
    Both should be visible before a run, with buffering estimates and distinct
    timing metadata.
-8. **`_process_to_output()` has many responsibilities.** It owns reference setup,
+7. **`_process_to_output()` has many responsibilities.** It owns reference setup,
    GPU aggregation, callbacks, ECC, and static/temporal saving. Explicit run state
    and finalization functions could clarify ownership and failure cleanup.
 

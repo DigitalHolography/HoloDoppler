@@ -52,7 +52,7 @@ def params(**updates):
 @pytest.mark.parametrize("width", [1, 21.2])
 def test_composite_matches_matlab_power_bins_and_flatfield(n, width):
     magnitude = np.random.default_rng(52).uniform(1, 10, (n, 4, 6))
-    # Half-bin endpoints exercise MATLAB rounding; negative bins must be ignored.
+    # Half-bin endpoints exercise off-grid selection; negative bins must be ignored.
     magnitude[(n + 1) // 2:] *= 100
     # MATLAB passes abs(SHin)**2 to composite, so integrate power, not magnitude.
     image = (magnitude[1:3] ** 2).sum(axis=0)
@@ -81,8 +81,8 @@ def test_directional_intervals_and_normalization(n, width):
     sh = np.random.default_rng(2).normal(size=(n, 3, 5)) + 1j
     psd = np.abs(sh) ** 2
     first, last = 1, 3
-    pos = psd[first - 1:last].sum(axis=0)
-    neg = psd[n - last:n - first + 1].sum(axis=0)
+    pos = psd[first:last].sum(axis=0)
+    neg = psd[n - last + 1:n - first + 1].sum(axis=0)
     background = pos + neg
     if width:
         background = gaussian_filter(background, width, mode="nearest", radius=int(np.ceil(2 * width)))

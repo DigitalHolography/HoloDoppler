@@ -92,7 +92,7 @@ def test_pipeline_uses_segment_frequency_axis(monkeypatch):
         np.testing.assert_allclose(result["sh_psd"], psd)
         assert result["spectrum_line"].shape == (4,)
         frequencies = np.fft.fftfreq(4, 1 / 800)
-        selected = (abs(frequencies) > 0) & (abs(frequencies) < 400)
+        selected = (abs(frequencies) >= 0) & (abs(frequencies) < 400)
         for order in range(3):
             np.testing.assert_allclose(result[f"moment{order}"],
                 (psd[selected] * frequencies[selected, None, None] ** order).sum(axis=0), rtol=2e-6)

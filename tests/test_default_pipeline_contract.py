@@ -284,7 +284,7 @@ def test_fft_is_unconditional_and_directional_receives_power(monkeypatch, corner
     expected = abs(spectrum) ** 2 * (3 if corner else 1)
     np.testing.assert_allclose(directional.call_args.args[2], expected)
     frequencies = np.fft.fftfreq(8, 1 / 800)
-    selected = (abs(frequencies) > 0) & (abs(frequencies) < 400)
+    selected = (abs(frequencies) >= 0) & (abs(frequencies) < 400)
     for order in range(3):
         np.testing.assert_allclose(result[f"moment{order}"],
             (expected[selected] * frequencies[selected, None, None] ** order).sum(axis=0))
@@ -400,13 +400,13 @@ def test_block_svd_follows_global(monkeypatch, enabled, dc, global_threshold):
         svd_filter_by_bloc_window_size=2, svd_filter_by_bloc_threshold=0,
         svd_threshold=global_threshold, svd_remove_dc=dc,
         svd_remove_spatial_dc=False), data)
-    expected = svd_filter(np, np.linalg, data, global_threshold, remove_dc=dc)
+    expected = svd_filter(np, backend.linalg, data, global_threshold, remove_dc=dc)
     global_filter.assert_called_once()
     assert local_filter.call_count == int(enabled)
     if enabled:
         np.testing.assert_allclose(local_filter.call_args.args[2], expected, atol=1e-6)
         assert local_filter.call_args.kwargs["remove_dc"] == dc
-        expected = svd_filter_by_bloc(np, np.linalg, expected, 2, 0, dc)
+        expected = svd_filter_by_bloc(np, backend.linalg, expected, 2, 0, dc)
     np.testing.assert_allclose(transform.call_args.args[2], expected, atol=1e-6)
 
 

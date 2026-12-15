@@ -593,19 +593,26 @@ def svd_filter_batched(xp, U_subaps, svd_threshold, *, block_size_mib=8,
     return result
 
 
-@cache # pyright: ignore[reportArgumentType]
+def fft_frequencies(fft, size, fs):
+    """Scale integer bin numbers directly to avoid reciprocal rounding at cutoffs."""
+    return fft.fftfreq(size, 1 / size).round() * fs / size
+
+
+def frequency_band_mask(frequencies, low, high=None):
+    """Select low <= |f| < high, with no upper limit when high is None."""
+    magnitude = abs(frequencies)
+    selected = magnitude >= low
+    if high is not None:
+        selected &= magnitude < high
+    return selected
+
+
+@cache
 def frequency_symmetric_filtering(
     xp, fft, batch_size, sampling_freq, low_freq, high_freq=None
 ):
-    """Create symmetric frequency filter mask"""
-
-    freqs = fft.fftfreq(batch_size, 1 / sampling_freq)
-
-    if high_freq is None:
-        idxs = xp.abs(freqs) > low_freq
-    else:
-        idxs = (high_freq > xp.abs(freqs)) & (xp.abs(freqs) > low_freq)
-
+    freqs = fft_frequencies(fft, batch_size, sampling_freq)
+    idxs = frequency_band_mask(freqs, low_freq, high_freq)
     return idxs, freqs[idxs]
 
 
@@ -766,16 +773,27 @@ def corner_compensation(xp, psd):
 
 @cache
 def symmetric_frequency_slices(batch_size, sampling_freq, low_freq, high_freq=None):
-    """Contiguous FFT-order runs matching the strict symmetric band mask.
+    """Contiguous FFT-order runs matching the half-open symmetric band mask.
 
     Planning uses CPU metadata so CuPy boolean indexing never synchronizes the
     compute stream or materializes a selected PSD stack.
     """
     import numpy as np
 
-    frequencies = np.fft.fftfreq(batch_size, 1 / sampling_freq)
-    selected = np.abs(frequencies) > low_freq
-    if high_freq is not None:
-        selected &= np.abs(frequencies) < high_freq
+    frequencies = fft_frequencies(np.fft, batch_size, sampling_freq)
+    selected = frequency_band_mask(frequencies, low_freq, high_freq)
     edges = np.flatnonzero(np.diff(np.r_[False, selected, False]))
     return tuple(slice(int(start), int(stop)) for start, stop in edges.reshape(-1, 2))
+
+
+@cache
+def directional_frequency_slices(size, fs, low, high):
+    """Split the band by FFT sign, assigning DC once to the nonnegative side."""
+    frequencies = fft_frequencies(np.fft, size, fs)
+    selected = frequency_band_mask(frequencies, low, high)
+
+    def span(mask):
+        bins = np.flatnonzero(mask)
+        return slice(int(bins[0]), int(bins[-1]) + 1) if bins.size else slice(0, 0)
+
+    return span(selected & (frequencies >= 0)), span(selected & (frequencies < 0))

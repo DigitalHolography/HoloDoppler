@@ -41,7 +41,7 @@ svd_filtering: true
 # Temporal sampling
 sampling_freq: "use_holovibes" # Sampling frequency in Hz
 low_freq: 6000 # Low frequency cutoff in Hz
-high_freq: 18300 # High frequency cutoff in Hz "use_holovibes" sampling_freq/2
+high_freq: 18300 # Exclusive upper cutoff in Hz, nyquist (exclude Nyquist), or end (include Nyquist).
 
 # Frequency bands for different cutoffs of the psd in Hz. It will give the average of the psd in the symmetric frequency range
 frequency_bands:

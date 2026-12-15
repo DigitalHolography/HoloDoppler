@@ -37,7 +37,7 @@ svd_remove_dc: true
 # Temporal sampling
 sampling_freq: "use_holovibes" # Sampling frequency in Hz
 low_freq: 2000 # Low frequency cutoff in Hz
-high_freq: "use_holovibes" # High frequency cutoff in Hz "use_holovibes" sampling_freq/2
+high_freq: "use_holovibes" # Exclusive upper cutoff in Hz, nyquist (exclude Nyquist), or end (include Nyquist).
 
 # PCA projection
 pca_indices:

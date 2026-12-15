@@ -46,7 +46,7 @@ def test_parameter_recovery(symmetric, normalization):
 
 def test_mask_and_invalid_ranges():
     frequency = np.arange(-5, 6, dtype=float)
-    np.testing.assert_array_equal(frequency[viewer.fit_frequency_mask(frequency, 0, 4, True)],
+    np.testing.assert_array_equal(frequency[viewer.fit_frequency_mask(frequency, 0, 5, True)],
                                   [-4, -3, -2, -1, 1, 2, 3, 4])
     for low, high in [(-1, 5), (3, 3), (4, 2), (0, np.inf), (0, 3), (100, 200)]:
         with pytest.raises(ValueError):

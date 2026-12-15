@@ -29,7 +29,7 @@ Only missing datasets are copied; --refetch explicitly refreshes cached data.
 Bands exceeding an acquisition's effective Nyquist frequency are not cached
 or computed, and their grid panels are left blank.
 Stored spectra are assumed to be in unshifted FFT order (frequency, y, x).
-Band images use strict low < |f| < high bounds, matching the default pipeline.
+Band images use low <= |f| < high bounds, matching the default pipeline.
 Missing moment ranges can be formed by summing adjacent stored ranges before
 calculating estimators/inpainting. Excluded internal boundary bins remain absent.
 
@@ -672,8 +672,8 @@ def load_recording(filepath, mask_paths, bands, mode='moment0', inpaint_radius=I
             raise ValueError(f'{path}: averaged_spectrogram must be (nf, ny, nx).')
         shape = spectrum_shape[1:]
         masks = [load_mask(p, shape) if p is not None else None for p in mask_paths]
-        frequency = np.fft.fftfreq(spectrum_shape[0], d=1 / fs)
-        selections = [(np.abs(frequency) > low) & (np.abs(frequency) < high)
+        frequency = np.fft.fftfreq(spectrum_shape[0], d=1 / spectrum_shape[0]).round() * fs / spectrum_shape[0]
+        selections = [(np.abs(frequency) >= low) & (np.abs(frequency) < high)
                       & (frequency != 0) & band_within_nyquist((low, high), fs)
                       for low, high in bands]
         images = [np.zeros(shape, dtype=np.float64) for _ in bands]
@@ -743,7 +743,7 @@ def plot_signal_grid(entries, bands, roi_labels, series, title, ylabel):
             if not band_within_nyquist((low, high), entry['fs']):
                 ax.set_axis_off()
                 continue
-            ax.set_title(f'{low:g} < |f| < {high:g} Hz')
+            ax.set_title(f'{low:g} <= |f| < {high:g} Hz')
             trace = series(entry)[j]
             if trace is None:
                 ax.text(.5, .5, 'Required moment datasets unavailable', ha='center',
@@ -809,7 +809,7 @@ def plot_background_images(entries, bands, name):
             if not band_within_nyquist((low, high), entry['fs']):
                 ax.set_axis_off()
                 continue
-            ax.set_title(f'{low:g} < |f| < {high:g} Hz')
+            ax.set_title(f'{low:g} <= |f| < {high:g} Hz')
             if image is None or not np.isfinite(image).any():
                 ax.text(.5, .5, 'Mean background unavailable', ha='center',
                         transform=ax.transAxes)
@@ -854,7 +854,7 @@ def plot_figures(entries, bands, mask_paths, mode='moment0', scale='loglog', plo
                 if not band_within_nyquist((low, high), entry['fs']):
                     ax.set_axis_off()
                     continue
-                ax.set_title(f'{low:g} < |f| < {high:g} Hz' +
+                ax.set_title(f'{low:g} <= |f| < {high:g} Hz' +
                     (f"\ntruncated at Nyquist {entry['fs'] / 2:g} Hz"
                      if high > entry['fs'] / 2 else ''))
                 if entry['selections'][j].any():

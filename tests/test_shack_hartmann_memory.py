@@ -33,7 +33,7 @@ def all_subapertures_reference(frames, nx_subaps, ny_subaps, threshold, low=100,
     spatial = fft.fftshift(fft.fft2(tiles), axes=(-2, -1))
     spectrum = fft.fft(spatial, axis=1)
     freqs = fft.fftfreq(nt, 1 / 1000)
-    selected = abs(freqs) > low
+    selected = abs(freqs) >= low
     if high is not None:
         selected &= abs(freqs) < high
     with np.errstate(invalid='ignore'):
@@ -44,12 +44,12 @@ def all_subapertures_reference(frames, nx_subaps, ny_subaps, threshold, low=100,
 @pytest.mark.parametrize('mode', ['sequential', 'parallel'])
 @pytest.mark.parametrize('nt,shape', [(7, (17, 22)), (8, (18, 24))])
 @pytest.mark.parametrize('threshold', [-1, 0, 2, 20])
-@pytest.mark.parametrize('band', [(100, 450), (0, None), (500, 600)])
+@pytest.mark.parametrize('band', [(100, 450), (0, None), (501, 600)])
 def test_subaperture_modes_match_simultaneous(nt, shape, threshold, band, mode):
     frames = np.random.default_rng(34).random((nt, *shape)).astype(np.float32)
     original = frames.copy()
     args = dict(ARGS, low_freq=band[0], high_freq=band[1])
-    with pytest.warns(RuntimeWarning) if band == (500, 600) else nullcontext():
+    with pytest.warns(RuntimeWarning) if band == (501, 600) else nullcontext():
         expected = all_subapertures_reference(frames, 4, 3, threshold, *band)
     actual = shack.construct_subapertures_fresnel(
         np, fft, frames, **args, time_window=nt, nx_subabs=4, ny_subabs=3,
@@ -57,7 +57,7 @@ def test_subaperture_modes_match_simultaneous(nt, shape, threshold, band, mode):
     )
     assert actual.dtype == np.float32
     np.testing.assert_array_equal(frames, original)
-    if band == (500, 600):
+    if band == (501, 600):
         assert np.isnan(actual).all()
     else:
         scale = max(float(np.max(abs(expected))), 1)
@@ -138,7 +138,7 @@ def angular_reference(frames, threshold):
     field = matrix.reshape(12, sy, sx, nt).transpose(0, 3, 1, 2)
     spectrum = fft.fft(field, axis=1, norm='ortho')
     frequencies = fft.fftfreq(nt, 1 / 1000)
-    selected = (abs(frequencies) > 100) & (abs(frequencies) < 450)
+    selected = (abs(frequencies) >= 100) & (abs(frequencies) < 450)
     return (abs(spectrum[:, selected]) ** 2).mean(axis=1).reshape(3, 4, sy, sx)
 
 

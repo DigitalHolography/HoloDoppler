@@ -44,10 +44,10 @@ def test_symmetric_band_and_full_field_mean(tmp_path, normalization, divisor):
     assert entry['energy'] == pytest.approx(values.mean(axis=(1, 2)).sum() / 400)
     assert entry['dc_energy'] == pytest.approx(values[0].mean() / 400)
     # Stored FFT order is [0, 50, 100, 150, -200, -150, -100, -50].
-    np.testing.assert_allclose(entry['image'], values[[1, 2, 6, 7]].mean(axis=0) / divisor)
+    np.testing.assert_allclose(entry['image'], values[[1, 7]].mean(axis=0) / divisor)
     np.testing.assert_array_equal(entry['frequency'], [-200, -150, -100, -50, 50, 100, 150])
     np.testing.assert_allclose(entry['power'], values.mean(axis=(1, 2))[[4, 5, 6, 7, 1, 2, 3]] / divisor)
-    assert entry['selected_bins'] == 4
+    assert entry['selected_bins'] == 2
 
 
 def test_dc_exclusion_and_different_grids(tmp_path):

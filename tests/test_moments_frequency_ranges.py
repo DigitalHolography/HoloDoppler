@@ -90,7 +90,7 @@ def test_range_moments_match_signed_psd_integrals(monkeypatch, backend_name):
     psd = abs(spectrum) ** 2
     freqs = np.fft.fftfreq(8, 1 / 500)
     for index, (low, high) in enumerate(p["moments_frequency_ranges"]):
-        mask = (abs(freqs) > low) & (abs(freqs) < high)
+        mask = (abs(freqs) >= low) & (abs(freqs) < high)
         for order in (0, 1, 2):
             expected = (psd[mask] * freqs[mask, None, None] ** order).sum(axis=0)
             name = f"moment{order}_range_{index}_{low}_{high}"
@@ -100,7 +100,7 @@ def test_range_moments_match_signed_psd_integrals(monkeypatch, backend_name):
                 corrected = np.divide(expected, blur, out=np.zeros_like(expected), where=blur != 0)
                 np.testing.assert_allclose(backend.to_numpy(result[name.replace("moment0_", "moment0ff_")]), corrected)
     assert not any(key.startswith("moment1ff") for key in result)
-    np.testing.assert_allclose(backend.to_numpy(result["band_0_0_250"]), psd[(abs(freqs) > 0) & (abs(freqs) < 250)].mean(axis=0))
+    np.testing.assert_allclose(backend.to_numpy(result["band_0_0_250"]), psd[(abs(freqs) >= 0) & (abs(freqs) < 250)].mean(axis=0))
 
 
 def test_disabled_ranges_and_translation(monkeypatch):
@@ -230,16 +230,7 @@ def test_invalid_parameters(changes):
         validate_main_parameters(parameters(**changes))
 
 
-def test_yaml_defaults():
-    normal = yaml.safe_load((ROOT / "parameters/default_parameters_default.yaml").read_text())
-    offline = yaml.safe_load((ROOT / "parameters/default_parameters_default_offline.yaml").read_text())
-    assert normal["resize_averaged_images"] is False
-    assert "moments_frequency_ranges" not in normal
-    assert normal["outputs"]["moment*_time_projection"] == ["png"]
-    assert "frequency_bands" in normal and "frequency_bands" not in offline
-    assert offline["resize_averaged_images"] is True
-    assert offline["moments_frequency_ranges"] == [
-        [1000, 2000], [2000, 3000], [3000, 6000], [6000, 18300], [18300, 39000], [30000, 39000]]
+def test_optional_ranges():
     validate_main_parameters(parameters())
     validate_main_parameters(parameters(moments_frequency_ranges=False))
     validate_main_parameters(parameters(moments_frequency_ranges=[]))

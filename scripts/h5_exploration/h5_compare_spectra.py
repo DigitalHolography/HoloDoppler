@@ -113,8 +113,8 @@ def load_comparison(filepath, low, high, normalization=PSD_NORMALIZATION):
         if spectrum.ndim != 3 or any(size == 0 for size in spectrum.shape):
             raise ValueError('averaged_spectrogram must have shape (frequency, y, x).')
         n = spectrum.shape[0]
-        frequency = np.fft.fftfreq(n, d=1 / fs)
-        selected = ((np.abs(frequency) >= low) & (np.abs(frequency) <= high)
+        frequency = np.fft.fftfreq(n, d=1 / n).round() * fs / n
+        selected = ((np.abs(frequency) >= low) & (np.abs(frequency) < high)
                     & (frequency != 0))
         if not selected.any():
             raise ValueError(f'No nonzero bins in {low:g}-{high:g} Hz; '
@@ -156,7 +156,7 @@ def plot_comparisons(entries, image_figure, spectrum_figure):
         ax.set_visible(True)
         artist = ax.imshow(entry['image'], origin='upper', cmap='gray')
         low, high = entry['band']
-        band_text = f"{low:g} <= |f| <= {high:g} Hz; DC excluded"
+        band_text = f"{low:g} <= |f| < {high:g} Hz; DC excluded"
         if high > entry['covered_high']:
             band_text += f"\nclipped at Nyquist {entry['covered_high']:g} Hz"
         ax.set_title(f"{entry['label']}\n{band_text}", fontsize=9)

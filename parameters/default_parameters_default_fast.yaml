@@ -73,7 +73,7 @@ compute_gaussian_width_svd_filter_mode: "number_of_values" # Or "amplitude_thres
 # Temporal sampling
 sampling_freq: "use_holovibes" # Sampling frequency in Hz
 low_freq: 6000 # Low frequency cutoff in Hz
-high_freq: 18300 # High frequency cutoff in Hz "use_holovibes" sampling_freq/2
+high_freq: 18300 # Exclusive upper cutoff in Hz, nyquist (exclude Nyquist), or end (include Nyquist).
 
 # Full-PSD absolute-frequency power quantile in Hz (ignores low_freq/high_freq).
 cumsum_threshold: 0.75 # Cumulative fraction in (0, 1].
@@ -125,9 +125,9 @@ shack_hartmann_zernike_fit_modes: [4,5,6] # Number of the Zernike modes to use i
 
 # Doppler images
 color_Doppler_use_lab: false # false: decorrelation stretch of [high, low, low]; true: Lab composite using moment0 lightness.
-color_Doppler_low_frequency_band: [6000, 12150] # Symmetric low-frequency power band in Hz.
-color_Doppler_high_frequency_band: [12150, 18300] # Symmetric high-frequency power band in Hz.
-directional_Doppler_frequency_band: null # null uses [low_freq, high_freq]; otherwise [low, high] in Hz.
+color_Doppler_low_frequency_band: [6000, 12150] # Nonnegative low-frequency power band [low, high) in Hz.
+color_Doppler_high_frequency_band: [12150, 18300] # Nonnegative high-frequency power band [low, high) in Hz.
+directional_Doppler_frequency_band: null # null inherits the main band. Use [0, end] for all bins.
 directional_Doppler_gaussian_width: 35.0 # Gaussian flatfield sigma in pixels; 0 disables smoothing.
 directional_Doppler_hues: [1.0, 0.66] # [positive, negative] HSV hues; red / blue (default).
 
@@ -149,7 +149,7 @@ pca_index_range: [0, 16] # Ascending eigenvalues, exclusive end; also accepts [0
 # are noted below. Projections are means of output batches.
 # Unavailable exact names warn at finalization; wildcard rules do not warn for missing matches.
 outputs:
-  # Post-SVD full-batch FFT magnitude, inclusive low_freq/high_freq window.
+  # Post-SVD full-batch FFT magnitude, [low_freq, high_freq) window.
   # sum(abs(SH) * ln(abs(SH))); no normalization, Welch, or corner compensation.
   # neg_spectral_entropy: [avi, mp4] # Enable with [h5, avi, mp4].
   # neg_spectral_entropy_time_projection: [png] # Enable with [png].

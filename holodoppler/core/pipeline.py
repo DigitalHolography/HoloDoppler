@@ -5,7 +5,7 @@ from contextlib import nullcontext
 import numpy as np
 
 from holodoppler import backend
-from holodoppler.config import update_from_cine_metadata, update_from_holo_footer
+from holodoppler.config import resolve_metadata
 from holodoppler.core.batching import calculate_batch_indices
 from holodoppler.core.image_utils import resize_frames
 from holodoppler.core.processing import run_batches
@@ -36,11 +36,7 @@ def prepare_input(file_path, parameters):
     parameters = dict(parameters)
     backend.set_backend(parameters.get("backend", "auto"))
     reader = FileReader(file_path)
-    if reader.extension == ".holo":
-        parameters = update_from_holo_footer(parameters, reader.footer)
-    elif reader.extension == ".cine":
-        parameters = update_from_cine_metadata(parameters, reader.header)
-    return reader, parameters
+    return reader, resolve_metadata(parameters, reader)
 
 
 def batch_indices(reader, parameters):

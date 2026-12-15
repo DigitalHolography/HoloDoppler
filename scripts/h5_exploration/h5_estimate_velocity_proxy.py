@@ -85,7 +85,7 @@ def frequency_axis(parameters, nf, bands):
     end = float(parameters.get('spectrogram_frequency_end', 0.5))
     if not np.isfinite([start, end]).all() or not 0 <= start < end <= .5:
         raise ValueError('Saved spectrogram frequency bounds must satisfy 0 <= start < end <= 0.5.')
-    raw = np.fft.fftfreq(fft_length, d=1 / fs)
+    raw = np.fft.fftfreq(fft_length, d=1 / fft_length).round() * fs / fft_length
     indices = np.concatenate((np.arange(int(fft_length * end)),
                               np.arange(int(fft_length * start) + fft_length // 2, fft_length)))
     if not len(indices) or len(indices) % binning or len(indices) // binning != nf:
@@ -97,10 +97,10 @@ def frequency_axis(parameters, nf, bands):
     retained[indices] = True
     selections = []
     for low, high in bands:
-        wanted = (np.abs(raw) > low) & (np.abs(raw) < high)
+        wanted = (np.abs(raw) >= low) & (np.abs(raw) < high)
         if high > fs / 2 or np.any(wanted & ~retained):
             raise ValueError(f'Band {low:g}-{high:g} Hz exceeds saved frequency coverage.')
-        selected = (centers > low) & (centers < high) & (centers > 0)
+        selected = (centers >= low) & (centers < high) & (centers > 0)
         if not selected.any():
             raise ValueError(f'Band {low:g}-{high:g} Hz contains no saved frequency bins.')
         selections.append(selected)
@@ -230,26 +230,9 @@ def input_identity(recording, mask_paths, labels, radius):
                     parameters=parameters, shape=shape, labels=list(labels), radius=radius,
                     masks=[dict(path=str(Path(p).resolve()),
                                 sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest())
-                           for p in mask_paths], algorithm=2)
+                           for p in mask_paths], algorithm=3)
     fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     return fingerprint, identity
-
-
-def cache_matches(results, fingerprint, identity, mask_paths):
-    if 'input_fingerprint' in results:
-        return results['input_fingerprint'] == fingerprint
-    # Legacy snapshots have no source stat: validate every stored semantic input.
-    shape = identity['shape']
-    return (len(shape) == 4 and
-            Path(results['source']).resolve() == Path(identity['source']) and
-            results['parameters'] == identity['parameters'] and
-            results['roi_labels'] == identity['labels'] and
-            results['inpaint_radius'] == identity['radius'] and
-            len(results['time']) == shape[0] and
-            len(results['frequencies_hz']) == shape[1] and
-            len(results['masks']) == len(mask_paths) and
-            all(np.array_equal(old, resized_mask(path, shape[-2:]))
-                for old, path in zip(results['masks'], mask_paths)))
 
 
 def band_list(bands):
@@ -270,7 +253,7 @@ def prepare_estimators(snapshot):
         raise ValueError('Supply one label and color for each ROI mask.')
     fingerprint, identity = input_identity(RECORDING_PATH, MASK_PATHS, ROI_LABELS, INPAINT_RADIUS)
     cached = load_results(snapshot) if Path(snapshot).is_file() else None
-    if cached is not None and not cache_matches(cached, fingerprint, identity, MASK_PATHS):
+    if cached is not None and cached.get('input_fingerprint') != fingerprint:
         print('Inputs changed; recomputing estimators.', flush=True)
         cached = None
     primary = list(dict.fromkeys(band_list(FREQUENCY_BANDS_HZ)))
@@ -457,7 +440,7 @@ def plot_results(results):
                 figsize=(4.5 * len(bands), 3.8), layout='constrained')
             for b, (low, high) in enumerate(bands):
                 ax = axes[0, b]
-                ax.set_title(f'{low:g} < |f| < {high:g} Hz')
+                ax.set_title(f'{low:g} <= |f| < {high:g} Hz')
                 if kind == 'map':
                     image = results['mean_maps'][name][b]
                     options = dict(cmap='gray' if name == 'moment_0' else 'viridis')
@@ -552,7 +535,7 @@ def plot_phases(results):
     axes[1].set(title='Time derivative; systole shaded pink, diastole shaded blue',
                 ylabel='Derivative (Hz/s)', xlabel='Elapsed output time (s)' if results['timed'] else 'Sample index')
     low, high = phase['reference_band']
-    figure.suptitle(f'Upstroke detection: {low:g} < |f| < {high:g} Hz; {phase["status"]}')
+    figure.suptitle(f'Upstroke detection: {low:g} <= |f| < {high:g} Hz; {phase["status"]}')
     figures = {'systole_detection_debug': figure}
     if 'mean_maps' not in phase:
         return figures
@@ -571,7 +554,7 @@ def plot_phases(results):
             artist = ax.imshow(image, origin='upper', cmap='gray', interpolation='nearest',
                                vmin=limits[b][0], vmax=limits[b][1])
             figure.colorbar(artist, ax=ax, label='saved power units')
-            ax.set(title=f'{low:g} < |f| < {high:g} Hz', xlabel='x (pixel)', ylabel='y (pixel)')
+            ax.set(title=f'{low:g} <= |f| < {high:g} Hz', xlabel='x (pixel)', ylabel='y (pixel)')
         figure.suptitle(f'{name.capitalize()} moment_0 temporal mean')
         figures[f'{name}_moment_0_mean_map'] = figure
     return figures

@@ -71,11 +71,13 @@ def test_frequency_layout_cropping_binning_welch_and_skip():
         estimator.frequency_axis(parameters, 6, [(30, 40)])
 
 
-def test_strict_boundaries_and_arbitrary_band(recording):
+def test_half_open_boundaries_and_arbitrary_band(recording):
     result = compute(recording, [(100, 301)])
-    np.testing.assert_array_equal(np.flatnonzero(result['selections'][0]), [2, 3, 5, 6])
-    np.testing.assert_allclose(result['traces']['moment_0'], 4)
-    np.testing.assert_allclose(result['traces']['sigma_proxy'], np.sqrt(65000))
+    np.testing.assert_array_equal(np.flatnonzero(result['selections'][0]), [1, 2, 3, 5, 6, 7])
+    m0 = recording[2][:, [1, 2, 3, 5, 6, 7]].sum(axis=1)
+    expected = np.sqrt((260000 + 10000 * (m0[:, 1, 2] - 4)) / m0.mean(axis=(1, 2)))
+    np.testing.assert_allclose(result["traces"]["moment_0"][0, 0], m0[:, 1, 2])
+    np.testing.assert_allclose(result["traces"]["sigma_proxy"][0, 0], expected)
 
 
 def test_timing():
@@ -237,7 +239,7 @@ def test_cache_input_invalidation(recording, tmp_path, monkeypatch, change):
     assert first['input_fingerprint'] != second['input_fingerprint']
 
 
-def test_legacy_snapshot_reused_and_renamed(recording, tmp_path, monkeypatch):
+def test_legacy_snapshot_recomputed_for_half_open_bands(recording, tmp_path, monkeypatch):
     configure(recording, monkeypatch)
     legacy = compute(recording)
     legacy['roi_labels'] = ['retinal_arteries']
@@ -246,11 +248,13 @@ def test_legacy_snapshot_reused_and_renamed(recording, tmp_path, monkeypatch):
     snapshot = tmp_path / 'cache.h5'
     estimator.save_results(snapshot, legacy)
     original = estimator.compute_results
-    def only_sweeps(*args, **kwargs):
-        assert kwargs['velocity_only']
+    calls = []
+    def track_compute(*args, **kwargs):
+        calls.append(kwargs.get('velocity_only', False))
         return original(*args, **kwargs)
-    monkeypatch.setattr(estimator, 'compute_results', only_sweeps)
+    monkeypatch.setattr(estimator, 'compute_results', track_compute)
     result = estimator.prepare_estimators(snapshot)
+    assert False in calls
     assert 'moment_0' in result['traces']
     assert 'band_power' not in result['traces']
     assert result['input_fingerprint']

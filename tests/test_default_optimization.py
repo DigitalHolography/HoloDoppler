@@ -112,7 +112,7 @@ def test_svd_noncontiguous_and_subapertures(monkeypatch):
 @pytest.mark.parametrize("band", [(0, 500), (125, 375), (0, None), (500, 600), (-1, None)])
 def test_frequency_slices_and_moments(n, band):
     freqs = fft.fftfreq(n, 1 / 1000)
-    mask = abs(freqs) > band[0]
+    mask = abs(freqs) >= band[0]
     if band[1] is not None:
         mask &= abs(freqs) < band[1]
     slices = filtering.symmetric_frequency_slices(n, 1000, *band)
@@ -348,7 +348,7 @@ def test_signed_band_moment_preserves_original_symmetric_cancellation():
     psd = np.random.default_rng(23).random((count, 4, 5), dtype=np.float32)
     psd[count // 2 + 1:] = psd[1:count // 2][::-1]
     freqs = backend.fft.fftfreq(count, 1 / 39000)
-    mask = (abs(freqs) > 6000) & (abs(freqs) < 18300)
+    mask = (abs(freqs) >= 6000) & (abs(freqs) < 18300)
     expected = moments.moments(np, psd[mask], freqs[mask], [0, 1, 2])
     actual = pipeline._band_moments(psd, 39000, 6000, 18300, [0, 1, 2])
     for value, reference in zip(actual, expected):

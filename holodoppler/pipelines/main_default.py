@@ -1,11 +1,7 @@
 import numpy as np
 
 from holodoppler import backend
-from holodoppler.config import (
-    update_from_cine_metadata,
-    update_from_holo_footer,
-    validate_main_parameters,
-)
+from holodoppler.config import resolve_metadata, validate_main_parameters
 from holodoppler.core.batching import calculate_batch_indices
 from holodoppler.core.doppler_images import composite_band, directional, finish_doppler_images
 from holodoppler.core.filtering import (
@@ -13,6 +9,7 @@ from holodoppler.core.filtering import (
     corner_compensation,
     filter_2d,
     fourier_time_transform,
+    fft_frequencies,
     frequency_symmetric_filtering,
     symmetric_frequency_slices,
     svd_filter,
@@ -86,10 +83,7 @@ def _prepare_input(file_path, parameters, *, preview=False, preview_reference=Fa
     parameters = computation_parameters(parameters)
     backend.set_backend(parameters.get("backend", "auto"))
     reader = FileReader(file_path)
-    if reader.extension == ".holo":
-        parameters = update_from_holo_footer(parameters, reader.footer)
-    elif reader.extension == ".cine":
-        parameters = update_from_cine_metadata(parameters, reader.header)
+    parameters = resolve_metadata(dict(parameters), reader)
     validate_main_parameters(parameters)
     skip = parameters.get("skip_every")
     if parameters.get("image_registration", False):
@@ -330,7 +324,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
             spectrum *= xp.sqrt(response)
             if max_freq is not None:
                 n = spectrum.shape[0]
-                freqs = xp.fft.fftfreq(n, d=1.0/fs)
+                freqs = fft_frequencies(xp.fft, n, fs)
                 mask = xp.abs(freqs) < max_freq
                 spectrum *= mask[:,None,None]
         if parameters.get("compute_gaussian_width_svd_filter", False):

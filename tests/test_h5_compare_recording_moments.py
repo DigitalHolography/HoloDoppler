@@ -56,7 +56,7 @@ def test_raw_moments_and_trace_matching(recording, mode):
     bands = [(50, 100), (100, 200), (1, 2)]
     entry = viewer.load_recording(source, [mask], bands, mode)
     f = np.fft.fftfreq(8, d=1 / 400)
-    selected = (np.abs(f) > 50) & (np.abs(f) < 100)
+    selected = (np.abs(f) >= 50) & (np.abs(f) < 100)
     weights = np.abs(f) if mode == 'moment1_absolutehz' else f ** int(mode[-1])
     np.testing.assert_allclose(entry['images'][0],
         (spectrum[selected] * weights[selected, None, None]).sum(axis=0))
@@ -310,7 +310,7 @@ def test_mask_sets_cli_and_startup_mapping(recording, tmp_path, monkeypatch, use
 
 
 @pytest.mark.parametrize('fs,n', [(37000, 256), (74000, 512), (111000, 768)])
-def test_strict_bands_match_pipeline(recording, fs, n):
+def test_half_open_bands_match_pipeline(recording, fs, n):
     from holodoppler.core.filtering import frequency_symmetric_filtering
     import scipy.fft
 

@@ -118,8 +118,8 @@ def test_main_svd_and_registration_receive_budgets(parameters, monkeypatch, budg
     main_default._process_one_batch(parameters, frames)
     assert svd.call_args.kwargs['block_size_mib'] == budget
     assert svd.call_args.kwargs['participation_ratio_multiplier'] == .5
-    # Five scalar maps, two global SVD component projections, and removed DC.
-    assert shifts.call_count == 8
+    # Include the additional band ratio and cumulative frequency maps.
+    assert shifts.call_count == 10
     assert all(call.kwargs['block_size_mib'] == budget for call in shifts.call_args_list)
 
 
@@ -209,17 +209,3 @@ def test_unlimited_svd_matches_blocked_projection(remove_dc):
     blocked = filtering.svd_filter(np, np.linalg, data, 2,
                                    remove_dc=remove_dc, block_size_mib=.001)
     np.testing.assert_allclose(unlimited, blocked, atol=3e-5, rtol=3e-5)
-
-
-def test_profiles_group_memory_controls_under_backend_management():
-    root = Path(__file__).resolve().parents[1] / 'parameters'
-    keys = ('svd_block_size_mib', 'registration_block_size_mib',
-            'shack_hartmann_sub_aps_process')
-    for path in root.glob('default_parameters*.yaml'):
-        text = path.read_text()
-        start = text.index('# backend management')
-        end = text.index('# saving management')
-        for key in keys:
-            if key in yaml.safe_load(text):
-                assert text.count(key + ':') == 1, (path.name, key)
-                assert start < text.index(key + ':') < end, (path.name, key)

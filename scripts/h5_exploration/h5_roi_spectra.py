@@ -71,7 +71,7 @@ def fit_frequency_mask(frequency, low, high, symmetric):
     if not np.isfinite([low, high]).all() or not 0 <= low < high:
         raise ValueError('Frequency bounds must be finite and satisfy 0 ≤ minimum < maximum.')
     selected_frequency = np.abs(frequency) if symmetric else frequency
-    mask = ((selected_frequency >= low) & (selected_frequency <= high) &
+    mask = ((selected_frequency >= low) & (selected_frequency < high) &
             (frequency != 0))
     if np.unique(np.abs(frequency[mask])).size < 4:
         raise ValueError('Select at least four distinct nonzero absolute frequencies.')
@@ -140,7 +140,7 @@ def prepare_spectrum(mean, frequency, fs, normalization=PSD_NORMALIZATION):
     """
     num_freq = mean.size
     df = fs / num_freq
-    nonzero = np.ones(frequency.shape, dtype=bool)
+    nonzero = frequency != 0
     psd = np.fft.fftshift(normalize_spectrum(mean, fs, normalization))[nonzero]
     bin_sum = psd.sum()
     return frequency[nonzero], psd, bin_sum, bin_sum * df
@@ -211,9 +211,9 @@ def frequency_range_image(entry, lower, upper, symmetric=False, difference=False
         raise ValueError('For positive minus negative, enter nonnegative frequency bounds.')
     # Stored spectra use FFT order, whereas entry frequencies are shifted.
     frequency = np.fft.ifftshift(entry['freq'])
-    selected = (frequency >= lower) & (frequency <= upper)
+    selected = (frequency >= lower) & (frequency < upper)
     if symmetric or difference:
-        selected |= (frequency >= -upper) & (frequency <= -lower)
+        selected |= (frequency > -upper) & (frequency <= -lower)
     selected &= frequency != 0
     if not selected.any():
         raise ValueError('The selected range contains no nonzero frequency bins.')
@@ -234,7 +234,7 @@ def frequency_range_image(entry, lower, upper, symmetric=False, difference=False
 
 
 def raw_moment_images(entry, lower, upper):
-    """Return raw sum(S * f**n) maps for n=0,1,2 over lower <= |f| <= upper.
+    """Return raw sum(S * f**n) maps for n=0,1,2 over lower <= |f| < upper.
 
     Frequencies are signed Hz; DC is excluded. No display normalization,
     bin-width factor, flat-field correction, or division by moment0 is applied.
@@ -243,7 +243,7 @@ def raw_moment_images(entry, lower, upper):
     if not np.isfinite([lower, upper]).all() or not 0 <= lower < upper:
         raise ValueError('Enter finite frequency bounds with 0 <= minimum < maximum.')
     frequency = np.fft.ifftshift(entry['freq'])
-    selected = ((np.abs(frequency) >= lower) & (np.abs(frequency) <= upper) &
+    selected = ((np.abs(frequency) >= lower) & (np.abs(frequency) < upper) &
                 (frequency != 0))
     if not selected.any():
         raise ValueError('The selected range contains no nonzero frequency bins.')
@@ -281,7 +281,7 @@ class FrequencyRangeDialog(simpledialog.Dialog):
         self.upper.insert(0, f'{maximum:g}')
         self.symmetric = tk.BooleanVar(value=True)
         if self.raw_moments:
-            tk.Label(master, text='Symmetric: minimum <= |f| <= maximum; DC excluded\n'
+            tk.Label(master, text='Symmetric: minimum <= |f| < maximum; DC excluded\n'
                      'Raw sums: moment0 = sum(S), moment1 = sum(f S), moment2 = sum(f^2 S)'
                      ).grid(row=2, column=0, columnspan=2)
         elif self.difference:
@@ -349,7 +349,7 @@ def load_h5(path, require_moment=True):
         raise ValueError('Expected spectrogram of shape (nfreq, ny, nx)')
     if moment is not None and spectrum.shape[1:] != moment.shape:
         raise ValueError('Spectrogram spatial dimensions do not match moment0ff')
-    frequency = np.fft.fftshift(np.fft.fftfreq(spectrum.shape[0], d=1 / fs))
+    frequency = np.fft.fftshift(np.fft.fftfreq(spectrum.shape[0], d=1 / spectrum.shape[0]).round() * fs / spectrum.shape[0])
     return {'path': Path(path), 'spectrum': spectrum, 'moment': moment,
             'freq': frequency, 'skip': skip, 'fs': fs}
 
@@ -636,7 +636,7 @@ class App:
             return
         maps, lower, upper, _, index = dialog.result
         description = (f"{self.entries[index]['label']}\n"
-                       f'{lower:g} <= |f| <= {upper:g} Hz; DC excluded; raw bin sums')
+                       f'{lower:g} <= |f| < {upper:g} Hz; DC excluded; raw bin sums')
         show_raw_moment_maps(self.root, maps, description)
 
     def update_roi_tool(self):
