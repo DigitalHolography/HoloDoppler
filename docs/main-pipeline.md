@@ -299,6 +299,43 @@ frequency-bin width. `moment1` can cancel between positive and negative frequenc
 it is not a mean speed. Interpreting these as physical flow quantities requires
 additional calibration and conventions outside this function.
 
+### Experimental twin-image suppression
+
+Enable this option to estimate focused power from each batch's accumulated
+`moment0`. The original moments and spectra remain available and unchanged.
+
+```yaml
+twin_image_removal: true
+twin_image_iterations: 10
+twin_image_strength: 1.0
+twin_image_sigma: 30.0
+```
+
+The default `moment*` rules include the corrected image. For custom exports,
+add these entries under `outputs` to compare images and their temporal means.
+
+```yaml
+outputs:
+  moment0: [h5, avi]
+  moment0_twin_removed: [h5, avi]
+  moment0_time_projection: [png]
+  moment0_twin_removed_time_projection: [png]
+```
+
+The model assumes incoherent addition of focused power and a co-located,
+Gaussian-blurred copy. Strength is the relative power of the copy (zero
+returns the input). Sigma is its standard deviation in reconstruction pixels
+before registration or resizing. Estimate it from the spread of a narrow
+feature at the current optical settings. The default 30 pixels is uncalibrated.
+This approximation can suppress genuine broad structures, especially when
+coherent interference remains. Check the original alongside the estimate.
+
+Richardson–Lucy iteration starts from `moment0 / (1 + strength)` and uses two
+reflected-boundary Gaussian filters per iteration. The correction precedes
+registration and receives the same shifts and ECC transforms as the original.
+Set `registration_image: moment0_twin_removed` to use it for the reference
+and display-only preview. This also changes the image used to estimate shifts.
+
 ## 4. Outputs and finalization
 
 | Saved name | Meaning / shape before saving |

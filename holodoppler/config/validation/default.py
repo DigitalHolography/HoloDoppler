@@ -66,6 +66,10 @@ def validate_main_parameters(parameters):
     validate_shack_hartmann(parameters)
     validate_gaussian_width(parameters)
     validate_spectrogram(parameters)
+    if boolean(parameters, "twin_image_removal"):
+        integer(parameters, "twin_image_iterations")
+        number(parameters, "twin_image_strength", minimum=0)
+        number(parameters, "twin_image_sigma", positive=True)
     boolean(parameters, "corner_compensation")
     boolean(parameters, "save_averaged_spectrogram")
     if "force_numpy" in parameters:

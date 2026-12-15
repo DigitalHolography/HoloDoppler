@@ -36,6 +36,13 @@ zero_padding: false # Fresnel/AngularSpectrum: [pad_y, pad_x] zeros per side; fa
 filter2d: false
 filter2d_low: 0.03 # Finite nonnegative cutoff when filter2d is enabled.
 
+# Experimental suppression on accumulated power. The moment* rules below
+# export moment0_twin_removed and its time projection when enabled.
+twin_image_removal: false
+twin_image_iterations: 10
+twin_image_strength: 1.0
+twin_image_sigma: 30.0 # Gaussian standard deviation in reconstruction pixels.
+
 # SVD filtering
 svd_filter_by_bloc: false # Apply overlapping local SVD after global SVD.
 svd_filter_by_bloc_window_size: 5 # Square side in pixels.

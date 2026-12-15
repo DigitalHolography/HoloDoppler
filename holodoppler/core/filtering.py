@@ -13,6 +13,25 @@ from scipy.signal.windows import get_window
 from .image_utils import elliptical_mask
 
 
+def remove_twin_image(xp, gaussian_filter, image, *, iterations, strength, sigma):
+    """Estimate focused power from a 2-D nonnegative floating-point moment0."""
+    if strength == 0:
+        return image.copy()
+
+    # With reflected boundaries the symmetric Gaussian is self-adjoint
+    # and preserves constants, so A.T(ones) is simply 1 + strength.
+    def model(field):
+        return field + strength * gaussian_filter(field, sigma, mode="reflect")
+
+    observed = xp.maximum(image, 0)
+    estimate = observed / (1 + strength)
+    floor = xp.finfo(image.dtype).tiny
+    for _ in range(iterations):
+        ratio = observed / xp.maximum(model(estimate), floor)
+        estimate *= model(ratio) / (1 + strength)
+    return estimate
+
+
 def filter_2d(xp, fft, frames, filter2d_low):
     _, ny, nx = frames.shape
 

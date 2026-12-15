@@ -8,6 +8,7 @@ from holodoppler.core.filtering import (
     pca_packet_mean,
     corner_compensation,
     filter_2d,
+    remove_twin_image,
     fourier_time_transform,
     fft_frequencies,
     frequency_symmetric_filtering,
@@ -124,6 +125,8 @@ def _reference_output_key(parameters, result):
     if getattr(result.get(key), "ndim", None) == 2:
         return key
     available = {"moment0", "moment0ff", "moment1", "moment2", "neg_spectral_entropy"}
+    if parameters.get("twin_image_removal"):
+        available.add("moment0_twin_removed")
     available.add("cumsum")
     if parameters["frequency_bands"]:
         available.add("band_ratio")
@@ -142,6 +145,15 @@ def _reference_output_key(parameters, result):
         available.update(f"{name}_range_{index}_{low}_{high}"
                          for name in ("moment0", "moment1", "moment2", "moment0ff"))
     return key if key in available else "moment0ff"
+
+
+def _correct_moment0(parameters, image):
+    return remove_twin_image(
+        backend.xp, backend.gaussian_filter, image,
+        iterations=parameters["twin_image_iterations"],
+        strength=parameters["twin_image_strength"],
+        sigma=parameters["twin_image_sigma"],
+    )
 
 
 def _reference_from_psd(parameters, psd, target):
@@ -166,6 +178,9 @@ def _reference_from_psd(parameters, psd, target):
         return gaussian_flatfield(image, parameters["registration_flatfield_gw"],
                                   backend.gaussian_filter)
 
+    if target == "moment0_twin_removed":
+        image = selected_moment(parameters["low_freq"], parameters["high_freq"], 0)
+        return {target: _correct_moment0(parameters, image)}
     if target in {"moment0", "moment0ff", "moment1", "moment2"}:
         order = 0 if target == "moment0ff" else int(target[-1])
         image = selected_moment(parameters["low_freq"], parameters["high_freq"], order)
@@ -442,6 +457,8 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
     )
     images = moments(xp, psd[indices], selected_freqs, orders)
     output_dict.update(zip(("moment0", "moment1", "moment2"), images))
+    if parameters.get("twin_image_removal") and _output_needed(parameters, "moment0_twin_removed"):
+        output_dict["moment0_twin_removed"] = _correct_moment0(parameters, images[0])
     if _output_needed(parameters, "spectrum_line"):
         output_dict["spectrum_line"] = xp.mean(psd, axis=(-2, -1))
 
@@ -922,7 +939,7 @@ def _process_one_batch(
         for key, value in list(res.items()):
 
             if (
-                key in {"cumsum", "neg_spectral_entropy", "gaussian_width", "moment0ff", "moment0", "moment1", "moment2", "sh_psd", "pca_sum", "pca_sum_ff", "pc_sum_static", "pc_sum_dynamic", "svd_dc"}
+                key in {"cumsum", "neg_spectral_entropy", "gaussian_width", "moment0ff", "moment0", "moment0_twin_removed", "moment1", "moment2", "sh_psd", "pca_sum", "pca_sum_ff", "pc_sum_static", "pc_sum_dynamic", "svd_dc"}
                 or key.startswith(("moment0_range_", "moment1_range_", "moment2_range_", "moment0ff_range_"))
                 or "band_" in key or key in {"_color_Doppler_low", "_color_Doppler_high",
                            "_directional_Doppler_pos", "_directional_Doppler_neg"}
@@ -1220,7 +1237,7 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
         for key in output :
             check_cancelled(progress_callback)
             if (
-                key in {"cumsum", "neg_spectral_entropy", "gaussian_width", "moment0ff", "moment0", "moment1", "moment2", "pca_sum", "pca_sum_ff", "pc_sum_static", "pc_sum_dynamic", "svd_dc"}
+                key in {"cumsum", "neg_spectral_entropy", "gaussian_width", "moment0ff", "moment0", "moment0_twin_removed", "moment1", "moment2", "pca_sum", "pca_sum_ff", "pc_sum_static", "pc_sum_dynamic", "svd_dc"}
                 or key.startswith(("moment0_range_", "moment1_range_", "moment2_range_", "moment0ff_range_"))
                 or "band_" in key or key in {"_color_Doppler_low", "_color_Doppler_high",
                                             "_directional_Doppler_pos", "_directional_Doppler_neg"}
