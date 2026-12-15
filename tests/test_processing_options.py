@@ -17,8 +17,8 @@ from holodoppler.pipelines import main_default
 @pytest.fixture
 def parameters():
     params = yaml.safe_load((Path(__file__).resolve().parents[1]
-                            / 'parameters/default_parameters_default.yaml').read_text())
-    params.update(z=.1, pixel_pitch=(1e-6, 1e-6), sampling_freq=1000,
+                            / 'parameters/defaults/default.yaml').read_text())
+    params.update(shack_hartmann=False, compute_gaussian_width=True, pca_compute=False, z=.1, pixel_pitch=(1e-6, 1e-6), sampling_freq=1000,
                   low_freq=0, high_freq=500, svd_threshold=1,
                   registration_flatfield_gw=1, frequency_bands=[],
                   color_Doppler_image=False, directional_Doppler_image=False,

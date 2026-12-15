@@ -27,9 +27,11 @@ def cpu_backend():
 
 
 def parameters(name, **changes):
-    p = yaml.safe_load((ROOT / "parameters/default_parameters_default.yaml").read_text())
+    p = yaml.safe_load((ROOT / "parameters/defaults/default.yaml").read_text())
     p.pop("outputs", None)  # Exercise the legacy computation and saving contract.
-    p.update(pca_compute=False, compute_gaussian_width=False)
+    p.update(pca_compute=False, compute_gaussian_width=False, directional_Doppler_image=False, color_Doppler_image=False)
+    if name == "default":
+        p["outputs"] = {"moment*": ["h5"]}
     p.update(pipeline_name=name, backend="numpy", batch_size=4, batch_stride=4,
              first_frame=0, end_frame=-1, skip_every=None, numpy_num_workers=2,
              shack_hartmann=False, shack_hartmann_autofocus=False,
@@ -73,7 +75,6 @@ def test_streamed_and_buffered_outputs_match(tmp_path, monkeypatch, name, propag
     frames = np.random.default_rng(123).uniform(10, 100, (17, 8, 10)).astype(np.float32)
     reader, _ = reader_for(tmp_path, frames)
     monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
-    monkeypatch.setattr(import_module("holodoppler.pipelines.main_lsci"), "FileReader", lambda _: reader)
     monkeypatch.setattr(saving.OutputClass, "_open_video", lambda *args: Mock())
     monkeypatch.setattr(saving_media, "save_video", lambda *args, **kwargs: None)
     module_name = "sliding_shack_hart" if name == "sliding_shack_hartmann" else name
@@ -196,7 +197,7 @@ def test_default_pipeline_uses_main_validation(tmp_path, monkeypatch, changes, m
     monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
     monkeypatch.setattr(default, "FileReader", lambda _: reader)
     with pytest.raises((ValueError, TypeError), match=match):
-        default._prepare_input(reader.file_path, parameters("default", **changes))
+        default._prepare_input(reader.file_path, parameters("default", outputs={}, **changes))
 
 
 @pytest.mark.parametrize("name", ["pca_accumulation", "sliding_shack_hartmann", "split_apertures"])
@@ -204,7 +205,9 @@ def test_shared_input_does_not_apply_default_validation(tmp_path, monkeypatch, n
     reader, _ = reader_for(tmp_path, np.ones((4, 3, 4), np.float32))
     monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
     p = parameters(name, pixel_pitch="unused default-only setting")
-    assert pipeline.prepare_input(reader.file_path, p) == (reader, p)
+    prepared_reader, resolved = pipeline.prepare_input(reader.file_path, p)
+    assert prepared_reader is reader
+    assert resolved["pixel_pitch"] == p["pixel_pitch"]
 
 
 def test_ui_uses_canonical_presets():
@@ -212,11 +215,11 @@ def test_ui_uses_canonical_presets():
     from holodoppler.ui.settings_store import SettingsStore
     assert parameters_dir() == ROOT / "parameters"
     assert SettingsStore()._default_parameter_sources() == sorted(
-        (ROOT / "parameters").glob("*.yaml"), key=lambda path: path.name.lower())
+        (ROOT / "parameters").rglob("*.yaml"), key=lambda path: path.name.lower())
 
 
 def test_lsci_profile_window_defaults():
-    p = yaml.safe_load((ROOT / "parameters/default_parameters_lsci.yaml").read_text())
+    p = yaml.safe_load((ROOT / "parameters/defaults/lsci.yaml").read_text())
     assert p["lsci_time_window_size"] == 32
     assert p["lsci_time_window_stride"] == 32
 
@@ -300,7 +303,7 @@ def test_pca_ecc_runs_after_averaging_before_resizing(tmp_path, monkeypatch, liv
 def test_live_wavefront_fitting_on_numpy(name, method, monkeypatch):
     module = import_module(f"holodoppler.pipelines.main_{name}")
     p = parameters("sliding_shack_hartmann" if name == "sliding_shack_hart" else name,
-                   shack_hartmann=True, spatial_propagation=method,
+                   shack_hartmann=True, svd_filtering=True, spatial_propagation=method,
                    shack_hartmann_nx_subap=2, shack_hartmann_ny_subap=2,
                    shack_hartmann_svd_threshold=0, shack_hartmann_graph_laplacian=False,
                    shack_hartmann_pupil_threshold=0, shack_hartmann_zernike_fit_modes=[4])

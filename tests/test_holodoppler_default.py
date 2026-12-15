@@ -31,11 +31,13 @@ def _create_params_file() -> None:
 
     params = {
         "pipeline_name": "default",
+        "outputs": {"moment*": ["h5"]},
         "backend": "numpy",
         # optional backend management
         "numpy_num_workers": 8,  # in numpy mode, the number of parallel workers to be used
         # Core parameters
         "batch_size": 64,
+        "shack_hartmann_autofocus_batch_size": 64,
         "first_frame": 0,
         "batch_stride": 64,
         "end_frame": -1,  # -1 means process all frames

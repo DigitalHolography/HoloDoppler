@@ -26,10 +26,11 @@ def cpu():
 
 
 def parameters(**updates):
-    p = yaml.safe_load((ROOT / "parameters/default_parameters_default.yaml").read_text())
+    p = yaml.safe_load((ROOT / "parameters/defaults/default.yaml").read_text())
     p.update(sampling_freq=800, pixel_pitch=[1e-6, 1e-6], z=.1,
              low_freq=0, high_freq=400, batch_size=8, svd_threshold=-1,
-             compute_gaussian_width=False, pca_compute=False,
+             compute_gaussian_width=False, pca_compute=False, shack_hartmann=False,
+             save_spectograms=False, save_averaged_spectrogram=False,
              color_Doppler_image=False, directional_Doppler_image=False,
              shack_hartmann_autofocus=False, image_registration=False,
              image_registration_with_ecc=False, square=False,
@@ -190,7 +191,7 @@ def test_videos_and_mean_projection(tmp_path, monkeypatch, name):
 
 @pytest.mark.parametrize("preset", ["default", "default_offline"])
 def test_preset_exports(preset):
-    p = yaml.safe_load((ROOT / f"parameters/default_parameters_{preset}.yaml").read_text())
+    p = yaml.safe_load((ROOT / "parameters" / ("defaults" if preset == "default" else "presets") / f"{preset}.yaml").read_text())
     assert p["cumsum_threshold"] == .75
     for name in ("band_ratio", "cumsum"):
         assert selected_formats(p, name) == {"avi", "mp4"}

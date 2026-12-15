@@ -53,3 +53,6 @@ registration_ecc_min_threshold: 0.7
 # Image resizing
 square: true
 resize_averaged_images: false # Double temporal-average PNG width and height only.
+
+skip_every: null
+sampling_freq: null

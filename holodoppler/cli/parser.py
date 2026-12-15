@@ -5,7 +5,9 @@ import ast
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple  # noqa: UP035
 
-DEFAULT_PARAMETERS_PATH = Path("parameters/default_parameters_default.yaml")
+from holodoppler.config.defaults import parameters_dir
+
+DEFAULT_PARAMETERS_PATH = parameters_dir() / "defaults/default.yaml"
 DEBUG_CONFIG_FILENAME = ".debug_paths.json"
 GUI_COMMAND = "gui"
 

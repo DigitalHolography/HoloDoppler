@@ -26,7 +26,7 @@ def test_fft_moments(count):
     rng = np.random.default_rng(1)
     field = (rng.normal(size=(64, 9, 10)) + 1j * rng.normal(size=(64, 9, 10))).astype(np.complex64)
     reducer = fast._temporal_reducer(
-        dict(sampling_freq=64, svd_filter=count, frequency_ranges=[[4, 31], [33, 60], [6, 18]]),
+        dict(mode="fft", sampling_freq=64, svd_filter=count, frequency_ranges=[[4, 31], [33, 60], [6, 18]]),
         64,
     )
     expected = field
@@ -46,7 +46,7 @@ def test_fft_moments(count):
 def test_pca_projection():
     rng = np.random.default_rng(2)
     field = (rng.normal(size=(5, 4, 6)) + 1j * rng.normal(size=(5, 4, 6))).astype(np.complex64)
-    reducer = fast._temporal_reducer(dict(mode="pca", pca_index_range=[1, 3]), 5)
+    reducer = fast._temporal_reducer(dict(mode="pca", svd_filter=0, pca_index_range=[1, 3]), 5)
     pixels = field.reshape(5, -1).T
     u, values, _ = np.linalg.svd(pixels, full_matrices=False)
     expected = abs(u[:, 2:4] * values[2:4]).sum(axis=1).reshape(4, 6)
@@ -66,7 +66,7 @@ def recording(tmp_path):
 
 def parameters(**updates):
     return dict(dict(pipeline_name="fast", backend="numpy", z=.1, pixel_pitch=1e-6,
-                     sampling_freq=120, time_window=4, accu=3), **updates)
+                     sampling_freq=120, time_window=4, accu=3, frequency_ranges=[[0, 4]], pca_index_range=[0, 4]), **updates)
 
 
 @pytest.mark.parametrize("mode, names", [("fft", fast.FFT_MAPS), ("pca", fast.PCA_MAPS)])

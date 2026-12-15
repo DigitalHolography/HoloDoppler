@@ -5,7 +5,7 @@ from contextlib import nullcontext
 import numpy as np
 
 from holodoppler import backend
-from holodoppler.config import resolve_metadata
+from holodoppler.config.prepare import prepare_parameters
 from holodoppler.core.batching import calculate_batch_indices
 from holodoppler.core.image_utils import resize_frames
 from holodoppler.core.processing import run_batches
@@ -33,24 +33,29 @@ def validate_reference_batch(reader, first, size, label, skip_every=None):
 
 
 def prepare_input(file_path, parameters):
-    parameters = dict(parameters)
-    backend.set_backend(parameters.get("backend", "auto"))
     reader = FileReader(file_path)
-    return reader, resolve_metadata(parameters, reader)
+    try:
+        resolved = prepare_parameters(parameters, reader)
+        backend.set_backend(resolved["backend"])
+        return reader, resolved
+    except Exception:
+        if hasattr(reader, "close"):
+            reader.close()
+        raise
 
 
 def batch_indices(reader, parameters):
     return calculate_batch_indices(
-        parameters["first_frame"], parameters.get("end_frame", 0),
+        parameters["first_frame"], parameters["end_frame"],
         parameters["batch_size"], parameters["batch_stride"], reader.total_frames,
-        skip_every=parameters.get("skip_every"),
+        skip_every=parameters["skip_every"],
     )
 
 
 def read_reference(reader, parameters, first, size, label):
-    validate_reference_batch(reader, first, size, label, parameters.get("skip_every"))
+    validate_reference_batch(reader, first, size, label, parameters["skip_every"])
     return backend.to_backend(frame_stack(reader.read_frames(
-        first_frame=first, batch_size=size, skip_every=parameters.get("skip_every"),
+        first_frame=first, batch_size=size, skip_every=parameters["skip_every"],
     ))).astype(backend.xp.float32, copy=False)
 
 
@@ -59,7 +64,7 @@ def prepare_result(result, parameters):
     for key, value in result.items():
         if value is None:
             continue
-        if parameters.get("square", False) and value.ndim == 2:
+        if parameters["square"] and value.ndim == 2:
             size = max(value.shape)
             value = resize_frames(backend.xp, backend.zoom, backend.to_backend(value), size, size)
         prepared[key] = backend.to_numpy(value)
@@ -90,27 +95,26 @@ def run_pipeline(reader, parameters, process_batch, *, preview=False,
         saving_parameters["output_frame_stride"] = parameters["batch_stride"] * accumulation
         if "output_fps" in parameters:
             saving_parameters["output_fps"] = calculate_fps(parameters) / accumulation
-        elif isinstance(parameters.get("sampling_freq"), (int, float)):
+        elif isinstance(parameters["sampling_freq"], (int, float)):
             saving_parameters["output_fps"] = (
                 parameters["sampling_freq"] / saving_parameters["output_frame_stride"]
             )
         else:
             saving_parameters["output_fps"] = calculate_fps(parameters) / accumulation
-    buffered = preview or not parameters.get("live_saving", True) or parameters.get(
-        "image_registration_with_ecc", False)
+    buffered = preview or not parameters["live_saving"] or parameters["image_registration_with_ecc"]
     output, sums = {}, {}
     count = emitted = 0
     static = static or {}
 
     context = (OutputClass(reader, saving_parameters)
-               if parameters.get("live_saving", True) and not preview else nullcontext(None))
+               if parameters["live_saving"] and not preview else nullcontext(None))
     with context as destination:
         def emit():
             nonlocal count, emitted
             result = {key: value if count == 1 else value / count for key, value in sums.items()}
             # ECC estimates motion on the original spatial grid, before resizing.
             preparation = ({**parameters, "square": False}
-                           if parameters.get("image_registration_with_ecc", False) and not preview
+                           if parameters["image_registration_with_ecc"] and not preview
                            else parameters)
             result = prepare_result(result, preparation)
             if buffered:
@@ -139,22 +143,22 @@ def run_pipeline(reader, parameters, process_batch, *, preview=False,
         run_batches(
             reader, indices, read_batch_size, process_batch, consume,
             registration_ref=reference,
-            registration_enabled=parameters.get("image_registration", False),
-            workers=0 if stateful else parameters.get("numpy_num_workers", 8),
-            cupy_async=parameters.get("cupy_async", True),
-            cupy_prefetch_depth=parameters.get("cupy_prefetch_depth", 4),
-            skip_every=parameters.get("skip_every"), progress_callback=progress_callback,
+            registration_enabled=parameters["image_registration"],
+            workers=0 if stateful else parameters["numpy_num_workers"],
+            cupy_async=parameters["cupy_async"],
+            cupy_prefetch_depth=parameters["cupy_prefetch_depth"],
+            skip_every=parameters["skip_every"], progress_callback=progress_callback,
         )
         check_cancelled(progress_callback)
         if count:
             emit()
         if buffered:
             output = {key: np.stack(values) for key, values in output.items()}
-            if parameters.get("image_registration_with_ecc", False) and not preview:
+            if parameters["image_registration_with_ecc"] and not preview:
                 registration = register_with_ecc(
-                    output[preview_key], radius=parameters.get("registration_ecc_radius", .8),
+                    output[preview_key], radius=parameters["registration_ecc_radius"],
                     iterations=300, eps=1e-6, progress_callback=progress_callback,
-                    ecc_min_threshold=parameters.get("registration_ecc_min_threshold", .7),
+                    ecc_min_threshold=parameters["registration_ecc_min_threshold"],
                 )
                 for key in output:
                     check_cancelled(progress_callback)
@@ -162,7 +166,7 @@ def run_pipeline(reader, parameters, process_batch, *, preview=False,
                     if ((ecc_keys is None and spatial)
                             or (ecc_keys is not None and key in ecc_keys) or "band_" in key):
                         output[key] = apply_ecc_registration(output[key], registration, background="mean")
-                if parameters.get("square", False):
+                if parameters["square"]:
                     for key, value in output.items():
                         check_cancelled(progress_callback)
                         if value.ndim == 3:
@@ -182,8 +186,8 @@ def run_pipeline(reader, parameters, process_batch, *, preview=False,
                 target_dir = save_outputs(
                     file_reader=reader, output=to_save, parameters=saving_parameters,
                     custom_relative_path="preview" if preview else None,
-                    num_saving_workers=parameters.get("num_saving_workers", 0),
-                    saving_queue_depth=parameters.get("saving_queue_depth"),
+                    num_saving_workers=parameters["num_saving_workers"],
+                    saving_queue_depth=parameters["saving_queue_depth"],
                 )
         if destination is not None:
             for key, value in static.items():

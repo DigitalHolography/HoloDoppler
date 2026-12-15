@@ -27,8 +27,8 @@ def cpu():
 
 def params(**updates):
     p = yaml.safe_load((Path(__file__).resolve().parents[1] /
-                       "parameters/default_parameters_default.yaml").read_text())
-    p.pop("outputs", None)  # Exercise the legacy computation and saving contract.
+                       "parameters/defaults/default.yaml").read_text())
+    p["outputs"] = {key: ["h5"] for key in ("moment*", "band_*", "spectrum_line", "svd_*", "pc_sum_*", "averaged_spectrogram")}
     p.update(pca_compute=False, compute_gaussian_width=False)
     p.update(backend="numpy", batch_size=8, batch_stride=8, first_frame=0,
              end_frame=-1, skip_every=1, sampling_freq=1000, low_freq=0, high_freq=450,
@@ -221,7 +221,8 @@ def test_default_doppler_video_average_and_preview(tmp_path, monkeypatch, square
                         np.roll(values, 1, axis=-1))
     snapshots = []
     for live in (True, False):
-        p = params(live_saving=live, square=square, image_registration=True, color_Doppler_use_lab=lab,
+        p = params(outputs={"moment0": ["h5"], "*Doppler_image_time_projection": ["png"]},
+                   live_saving=live, square=square, image_registration=True, color_Doppler_use_lab=lab,
                    image_registration_with_ecc=ecc, num_saving_workers=workers)
         main_default.process(reader.file_path, p)
         path = next(tmp_path.rglob("*_output.h5"))
@@ -232,7 +233,7 @@ def test_default_doppler_video_average_and_preview(tmp_path, monkeypatch, square
             assert "moment0" in handle
         outputs = {}
         for name in ("color_Doppler_image", "directional_Doppler_image"):
-            image = np.array(Image.open(path.parent.parent / "png" / f"{name}.png"))
+            image = np.array(Image.open(path.parent.parent / "png" / f"{name}_time_projection.png"))
             assert image.shape == (10 if square else 6, 10, 3)
             outputs[name] = image
         snapshots.append(outputs)
@@ -244,7 +245,7 @@ def test_default_doppler_video_average_and_preview(tmp_path, monkeypatch, square
         assert "color_Doppler_image" not in handle
         assert "directional_Doppler_image" not in handle
     for name in ("color_Doppler_image", "directional_Doppler_image"):
-        image = np.array(Image.open(preview_path.parent.parent / "png" / f"{name}.png"))
+        image = np.array(Image.open(preview_path.parent.parent / "png" / f"{name}_time_projection.png"))
         assert image.shape == (10 if square else 6, 10, 3)
 
 

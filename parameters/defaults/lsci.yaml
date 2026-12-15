@@ -25,3 +25,10 @@ lsci_time_window_stride: 32
 lsci_pixel_window_size: 5
 lsci_pixel_window_boundary_mode: "reflect"
 lsci_pixel_window_boundary_cval: 0.0
+
+image_registration_with_ecc: false
+square: false
+skip_every: null
+image_registration: false
+registration_ecc_radius: 0.8
+registration_ecc_min_threshold: 0.7

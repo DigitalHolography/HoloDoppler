@@ -1,7 +1,7 @@
 import numpy as np
 
 from holodoppler import backend
-from holodoppler.config import resolve_metadata, validate_main_parameters
+from holodoppler.config.prepare import prepare_parameters
 from holodoppler.core.batching import calculate_batch_indices
 from holodoppler.core.doppler_images import composite_band, directional, finish_doppler_images
 from holodoppler.core.filtering import (
@@ -53,7 +53,6 @@ from holodoppler.file_reader import FileReader
 from holodoppler.saving.default_output import needed as _output_needed
 from holodoppler.logging import logger
 from holodoppler.saving import (
-    OutputClass,
     DefaultOutput,
     save_outputs,
 )
@@ -73,45 +72,46 @@ def _validate_reference_batch(reader, first, size, label, skip_every=None):
 
 
 def _reference_batch(parameters):
-    if parameters.get("image_registration", False):
+    if parameters["image_registration"]:
         return parameters["registration_ref_first_frame"], parameters["registration_ref_batch_size"]
     return parameters["first_frame"], parameters["batch_size"]
 
 
 def _prepare_input(file_path, parameters, *, preview=False, preview_reference=False):
-    from holodoppler.saving.default_output import computation_parameters
-    parameters = computation_parameters(parameters)
-    backend.set_backend(parameters.get("backend", "auto"))
     reader = FileReader(file_path)
-    parameters = resolve_metadata(dict(parameters), reader)
-    validate_main_parameters(parameters)
-    skip = parameters.get("skip_every")
-    if parameters.get("image_registration", False):
-        _validate_reference_batch(reader, parameters["registration_ref_first_frame"],
-                                  parameters["registration_ref_batch_size"],
-                                  "Registration reference", skip)
-    if parameters.get("shack_hartmann_autofocus", False):
-        _validate_reference_batch(reader, parameters["registration_ref_first_frame"],
-                                  parameters.get("shack_hartmann_autofocus_batch_size",
-                                                 parameters["batch_size"]),
-                                  "Autofocus reference", skip)
-    if preview:
-        first, size = (_reference_batch(parameters) if preview_reference else
-                       (parameters["first_frame"], parameters["batch_size"]))
-        _validate_reference_batch(reader, first, size, "Preview", skip)
-        indices = range(first, first + 1)
-    else:
-        indices = calculate_batch_indices(
-            parameters["first_frame"], parameters.get("end_frame", 0),
-            parameters["batch_size"], parameters["batch_stride"], reader.total_frames,
-            skip_every=skip,
-        )
+    try:
+        parameters = prepare_parameters(parameters, reader)
+        backend.set_backend(parameters["backend"])
+        skip = parameters["skip_every"]
+        if parameters["image_registration"]:
+            _validate_reference_batch(reader, parameters["registration_ref_first_frame"],
+                                      parameters["registration_ref_batch_size"],
+                                      "Registration reference", skip)
+        if parameters["shack_hartmann_autofocus"]:
+            _validate_reference_batch(reader, parameters["registration_ref_first_frame"],
+                                      parameters["shack_hartmann_autofocus_batch_size"],
+                                      "Autofocus reference", skip)
+        if preview:
+            first, size = (_reference_batch(parameters) if preview_reference else
+                           (parameters["first_frame"], parameters["batch_size"]))
+            _validate_reference_batch(reader, first, size, "Preview", skip)
+            indices = range(first, first + 1)
+        else:
+            indices = calculate_batch_indices(
+                parameters["first_frame"], parameters["end_frame"],
+                parameters["batch_size"], parameters["batch_stride"], reader.total_frames,
+                skip_every=skip,
+            )
+    except Exception:
+        if hasattr(reader, "close"):
+            reader.close()
+        raise
     return reader, parameters, indices
 
 
 
 def _registration_image(result, parameters, *, stacked=False):
-    key = parameters.get("registration_image", "moment0ff")
+    key = parameters["registration_image"]
     if getattr(result.get(key), "ndim", None) not in ((2, 3) if stacked else (2,)):
         logger.warning("Registration image %r unavailable; using moment0ff", key)
         key = "moment0ff"
@@ -120,25 +120,25 @@ def _registration_image(result, parameters, *, stacked=False):
 
 def _reference_output_key(parameters, result):
     """Resolve against outputs that a normal, unregistered batch can produce."""
-    key = parameters.get("registration_image", "moment0ff")
+    key = parameters["registration_image"]
     if getattr(result.get(key), "ndim", None) == 2:
         return key
     available = {"moment0", "moment0ff", "moment1", "moment2", "neg_spectral_entropy"}
     available.add("cumsum")
-    if parameters.get("frequency_bands"):
+    if parameters["frequency_bands"]:
         available.add("band_ratio")
     available.update({"pc_sum_static", "pc_sum_dynamic", "svd_dc"})
-    if parameters.get("compute_gaussian_width", True):
+    if parameters["compute_gaussian_width"]:
         available.add("gaussian_width")
-    if parameters.get("pca_compute", False):
-        available.add("pca_sum_ff" if parameters.get("pca_flatfield", False) else "pca_sum")
-    if parameters.get("directional_Doppler_image", False):
+    if parameters["pca_compute"]:
+        available.add("pca_sum_ff" if parameters["pca_flatfield"] else "pca_sum")
+    if parameters["directional_Doppler_image"]:
         available.update({"_directional_Doppler_pos", "_directional_Doppler_neg"})
-    if parameters.get("color_Doppler_image", False):
+    if parameters["color_Doppler_image"]:
         available.update({"_color_Doppler_low", "_color_Doppler_high"})
-    for index, (low, high) in enumerate(parameters.get("frequency_bands", [])):
+    for index, (low, high) in enumerate(parameters["frequency_bands"]):
         available.add(f"band_{index}_{low}_{high}")
-    for index, (low, high) in enumerate(parameters.get("moments_frequency_ranges") or ()):
+    for index, (low, high) in enumerate(parameters["moments_frequency_ranges"] or ()):
         available.update(f"{name}_range_{index}_{low}_{high}"
                          for name in ("moment0", "moment1", "moment2", "moment0ff"))
     return key if key in available else "moment0ff"
@@ -147,10 +147,10 @@ def _reference_output_key(parameters, result):
 def _reference_from_psd(parameters, psd, target):
     """Compute just the selected image, retaining normal-batch precision."""
     xp = backend.xp
-    fs = parameters["sampling_freq"] / (parameters.get("skip_every") or 1)
+    fs = parameters["sampling_freq"] / (parameters["skip_every"] or 1)
 
     if target == "cumsum":
-        return {target: cumsum_frequency(xp, psd, fs, parameters.get("cumsum_threshold", 0.75))}
+        return {target: cumsum_frequency(xp, psd, fs, parameters["cumsum_threshold"])}
     if target == "band_ratio":
         bands = parameters["frequency_bands"]
         first = _mean_band(psd, fs, *bands[0])
@@ -163,34 +163,33 @@ def _reference_from_psd(parameters, psd, target):
         return moments(xp, psd[indices], frequencies, [order])[0]
 
     def flatfield(image):
-        return gaussian_flatfield(image, parameters.get("registration_flatfield_gw", 1.0),
+        return gaussian_flatfield(image, parameters["registration_flatfield_gw"],
                                   backend.gaussian_filter)
 
     if target in {"moment0", "moment0ff", "moment1", "moment2"}:
         order = 0 if target == "moment0ff" else int(target[-1])
-        image = selected_moment(parameters["low_freq"], parameters.get("high_freq"), order)
+        image = selected_moment(parameters["low_freq"], parameters["high_freq"], order)
         return ({"moment0": image, "moment0ff": flatfield(image)}
                 if target == "moment0ff" else {target: image})
     if target.startswith("_directional_Doppler_"):
-        band = parameters.get("directional_Doppler_frequency_band") or (
-            parameters["low_freq"], parameters.get("high_freq"))
+        band = parameters["directional_Doppler_frequency_band"] or (
+            parameters["low_freq"], parameters["high_freq"])
         positive, negative = directional(xp, backend.gaussian_filter, psd, *band, fs,
-                                        parameters.get("directional_Doppler_gaussian_width", 35.))
+                                        parameters["directional_Doppler_gaussian_width"])
         return {target: positive if target.endswith("pos") else negative}
     if target.startswith("_color_Doppler_"):
         name = target.rsplit("_", 1)[1]
-        band = parameters.get(f"color_Doppler_{name}_frequency_band",
-                              [3000, 9000] if name == "low" else [9000, 18000])
+        band = parameters[f"color_Doppler_{name}_frequency_band"]
         return {target: composite_band(
             xp, backend.gaussian_filter, psd, *band, fs,
-            parameters.get("registration_flatfield_gw", 1.0))}
-    for index, (low, high) in enumerate(parameters.get("frequency_bands", [])):
+            parameters["registration_flatfield_gw"])}
+    for index, (low, high) in enumerate(parameters["frequency_bands"]):
         if target == f"band_{index}_{low}_{high}":
             slices = symmetric_frequency_slices(psd.shape[0], fs, low, high)
             count = sum(part.stop - part.start for part in slices)
             image = _band_moments(psd, fs, low, high, [0])[0]
             return {target: image / count if count else xp.full_like(image, xp.nan)}
-    for index, (low, high) in enumerate(parameters.get("moments_frequency_ranges") or ()):
+    for index, (low, high) in enumerate(parameters["moments_frequency_ranges"] or ()):
         if target.endswith(f"_range_{index}_{low}_{high}"):
             order = int(target[6]) if target.startswith(("moment1_", "moment2_")) else 0
             image = selected_moment(low, high, order)
@@ -227,7 +226,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
             parameters["wavelength"],
             use_output_kernel=parameters["Fresnel_use_ouput_kernel"],
             input_kernel=propagation_kernel,
-            zero_padding=parameters.get("zero_padding", False),
+            zero_padding=parameters["zero_padding"],
         )
     elif phase_term is not None:
         if prop_method == "Fresnel":
@@ -240,7 +239,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
                 parameters["wavelength"],
                 phase_term,
                 use_output_kernel=parameters["Fresnel_use_ouput_kernel"],
-                zero_padding=parameters.get("zero_padding", False),
+                zero_padding=parameters["zero_padding"],
             )
 
         elif prop_method == "AngularSpectrum":
@@ -252,7 +251,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
                 parameters["pixel_pitch"],
                 parameters["wavelength"],
                 phase_term,
-                zero_padding=parameters.get("zero_padding", False),
+                zero_padding=parameters["zero_padding"],
             )
 
         else:
@@ -270,7 +269,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
                 parameters["pixel_pitch"],
                 parameters["wavelength"],
                 use_output_kernel=parameters["Fresnel_use_ouput_kernel"],
-                zero_padding=parameters.get("zero_padding", False),
+                zero_padding=parameters["zero_padding"],
             )
 
         elif prop_method == "AngularSpectrum":
@@ -281,7 +280,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
                 parameters["z"],
                 parameters["pixel_pitch"],
                 parameters["wavelength"],
-                zero_padding=parameters.get("zero_padding", False),
+                zero_padding=parameters["zero_padding"],
             )
 
         else:
@@ -291,13 +290,13 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
     # ------------------------------------------------------------
     # PCA accumulation
     # ------------------------------------------------------------
-    if parameters.get("pca_compute", False) and (not reference_only or target in {"pca_sum", "pca_sum_ff"}):
-        window = parameters.get("pca_time_window", 32)
+    if parameters["pca_compute"] and (not reference_only or target in {"pca_sum", "pca_sum_ff"}):
+        window = parameters["pca_time_window"]
         image = pca_packet_mean(
-            xp, holograms, window, parameters.get("pca_index_range", [0, 16]))
-        if parameters.get("pca_flatfield", False):
+            xp, holograms, window, parameters["pca_index_range"])
+        if parameters["pca_flatfield"]:
             output_dict["pca_sum_ff"] = gaussian_flatfield(
-                image, parameters.get("registration_flatfield_gw", 1.0),
+                image, parameters["registration_flatfield_gw"],
                 backend.gaussian_filter)
         else:
             output_dict["pca_sum"] = image
@@ -309,17 +308,17 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
     # ------------------------------------------------------------
     # Gaussian Width
     # ------------------------------------------------------------
-    if parameters.get("compute_gaussian_width", True) and (not reference_only or parameters.get("registration_image") == "gaussian_width"):
-        fs = parameters["sampling_freq"] / (parameters.get("skip_every") or 1)
+    if parameters["compute_gaussian_width"] and (not reference_only or parameters["registration_image"] == "gaussian_width"):
+        fs = parameters["sampling_freq"] / (parameters["skip_every"] or 1)
         spectrum = fourier_time_transform(xp, fft, holograms)
-        cutoff = parameters.get("compute_gaussian_width_prefilter_low_freq", 1000.0)
-        max_freq = parameters.get("compute_gaussian_width_prefilter_max_freq", 18300.0)
+        cutoff = parameters["compute_gaussian_width_prefilter_low_freq"]
+        max_freq = parameters["compute_gaussian_width_prefilter_max_freq"]
         if cutoff > 0:
             # Apply the amplitude response to preserve phase and the existing
             # Butterworth power response when constructing the final PSD.
             response = butterworth_high_pass_filter(
                 xp, xp.ones((spectrum.shape[0], 1, 1), dtype=spectrum.real.dtype),
-                cutoff, parameters.get("compute_gaussian_width_prefilter_order", 4), fs,
+                cutoff, parameters["compute_gaussian_width_prefilter_order"], fs,
             )
             spectrum *= xp.sqrt(response)
             if max_freq is not None:
@@ -327,13 +326,13 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
                 freqs = fft_frequencies(xp.fft, n, fs)
                 mask = xp.abs(freqs) < max_freq
                 spectrum *= mask[:,None,None]
-        if parameters.get("compute_gaussian_width_svd_filter", False):
+        if parameters["compute_gaussian_width_svd_filter"]:
             filtered = svd_filter(
                 xp, backend.linalg, fft.ifft(spectrum, axis=0, norm="ortho"),
-                parameters.get("compute_gaussian_width_svd_threshold", 0),
-                filter_mode=parameters.get("compute_gaussian_width_svd_filter_mode", "number_of_values"),
-                remove_dc=parameters.get("compute_gaussian_width_svd_remove_dc", False),
-                block_size_mib=parameters.get("svd_block_size_mib", 8),
+                parameters["compute_gaussian_width_svd_threshold"],
+                filter_mode=parameters["compute_gaussian_width_svd_filter_mode"],
+                remove_dc=parameters["compute_gaussian_width_svd_remove_dc"],
+                block_size_mib=parameters["svd_block_size_mib"],
             )
             spectrum = fourier_time_transform(xp, fft, filtered)
             del filtered
@@ -349,40 +348,39 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
     # ------------------------------------------------------------
     svd_summary = {name: None for name in
                    ("pc_sum_static", "pc_sum_dynamic", "svd_eigenvalues", "svd_dc", "svd_dc_spatial")
-                   if (name != "svd_dc_spatial" or parameters.get("svd_remove_spatial_dc", False))
+                   if (name != "svd_dc_spatial" or parameters["svd_remove_spatial_dc"])
                    and ((reference_only and target == name) or
-                       (not reference_only and ("outputs" not in parameters or
-                                                _output_needed(parameters, name))))}
+                       (not reference_only and _output_needed(parameters, name)))}
     if not reference_only and _output_needed(parameters, "eigen_spectrogram"):
         svd_summary["eigen_spectrogram"] = None
     holograms_f = svd_filter(
         backend.xp, backend.linalg, holograms.astype(xp.complex64, copy=False),
-        parameters["svd_threshold"] if parameters.get("svd_filter", True) else -1,
+        parameters["svd_threshold"] if parameters["svd_filter"] else -1,
         filter_mode=parameters["svd_filter_mode"],
-        svd_inverse_selection=parameters.get("svd_inverse_selection", False),
+        svd_inverse_selection=parameters["svd_inverse_selection"],
         remove_dc=parameters["svd_remove_dc"],
-        remove_spatial_dc=parameters.get("svd_remove_spatial_dc", False),
-        block_size_mib=parameters.get("svd_block_size_mib", 8),
+        remove_spatial_dc=parameters["svd_remove_spatial_dc"],
+        block_size_mib=parameters["svd_block_size_mib"],
         summary=svd_summary if svd_summary else None,
-        effective_rank_multiplier=parameters.get("svd_effective_rank_multiplier", 1.0),
-        participation_ratio_multiplier=parameters.get("svd_participation_ratio_multiplier", 1.0),
-        energy_fraction=parameters.get("svd_energy_fraction", 0.9),
-        eigenvalue_weighting=parameters.get("svd_pc_sum_eigenvalue_weighting", True),
-        remove_nyquist_modes=parameters.get("svd_remove_nyquist_modes", False),
-        nyquist_width_bins=parameters.get("svd_nyquist_width_bins", 2.0),
-        nyquist_energy_fraction=parameters.get("svd_nyquist_energy_fraction", 0.5),
+        effective_rank_multiplier=parameters["svd_effective_rank_multiplier"],
+        participation_ratio_multiplier=parameters["svd_participation_ratio_multiplier"],
+        energy_fraction=parameters["svd_energy_fraction"],
+        eigenvalue_weighting=parameters["svd_pc_sum_eigenvalue_weighting"],
+        remove_nyquist_modes=parameters["svd_remove_nyquist_modes"],
+        nyquist_width_bins=parameters["svd_nyquist_width_bins"],
+        nyquist_energy_fraction=parameters["svd_nyquist_energy_fraction"],
     )
     output_dict.update({name: value for name, value in svd_summary.items() if value is not None})
     if reference_only and target in svd_summary:
         return output_dict
-    if parameters.get("svd_filter_by_bloc", False):
+    if parameters["svd_filter_by_bloc"]:
         holograms_f = svd_filter_by_bloc(
             xp, backend.linalg, holograms_f,
-            window_size=parameters.get("svd_filter_by_bloc_window_size", 5),
-            threshold=parameters.get("svd_filter_by_bloc_threshold", 0),
-            svd_filter_by_bloc_parallel=parameters.get("svd_filter_by_bloc_parallel", False),
-            svd_filter_by_bloc_mib_block_size=parameters.get("svd_filter_by_bloc_mib_block_size", 8),
-            svd_filter_by_bloc_window_stride=parameters.get("svd_filter_by_bloc_window_stride", 1),
+            window_size=parameters["svd_filter_by_bloc_window_size"],
+            threshold=parameters["svd_filter_by_bloc_threshold"],
+            svd_filter_by_bloc_parallel=parameters["svd_filter_by_bloc_parallel"],
+            svd_filter_by_bloc_mib_block_size=parameters["svd_filter_by_bloc_mib_block_size"],
+            svd_filter_by_bloc_window_stride=parameters["svd_filter_by_bloc_window_stride"],
             remove_dc=parameters["svd_remove_dc"],
         )
 
@@ -396,18 +394,18 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
             (not reference_only and _output_needed(parameters, "neg_spectral_entropy"))):
         spectrum_f = fourier_time_transform(xp, fft, holograms_f)
         output_dict["neg_spectral_entropy"] = neg_spectral_entropy(
-            xp, spectrum_f, parameters["low_freq"], parameters.get("high_freq"),
-            parameters["sampling_freq"] / (parameters.get("skip_every") or 1),
+            xp, spectrum_f, parameters["low_freq"], parameters["high_freq"],
+            parameters["sampling_freq"] / (parameters["skip_every"] or 1),
         )
         if reference_only:
             return output_dict
-    if parameters.get("welch_enabled", False):
+    if parameters["welch_enabled"]:
         del spectrum_f
         psd = welch_power_spectrum(
             xp, fft, holograms_f,
-            batch_size=parameters.get("welch_batch_size", 32),
-            stride=parameters.get("welch_stride", 32),
-            windowing=parameters.get("welch_windowing"),
+            batch_size=parameters["welch_batch_size"],
+            stride=parameters["welch_stride"],
+            windowing=parameters["welch_windowing"],
         )
     else:
         if spectrum_f is None:
@@ -421,52 +419,52 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
     # ------------------------------------------------------------
     # Frequency filtering
     # ------------------------------------------------------------
-    if parameters.get("corner_compensation", False):
+    if parameters["corner_compensation"]:
         psd = corner_compensation(xp, psd)
 
     if reference_only:
         output_dict.update(_reference_from_psd(parameters, psd, target))
         return output_dict
 
-    if parameters.get("directional_Doppler_image", False):
-        band = parameters.get("directional_Doppler_frequency_band") or (
-            parameters["low_freq"], parameters.get("high_freq"))
+    if parameters["directional_Doppler_image"]:
+        band = parameters["directional_Doppler_frequency_band"] or (
+            parameters["low_freq"], parameters["high_freq"])
         output_dict["_directional_Doppler_pos"], output_dict["_directional_Doppler_neg"] = directional(
             xp, backend.gaussian_filter, psd, *band,
-            parameters["sampling_freq"] / (parameters.get("skip_every") or 1),
-            parameters.get("directional_Doppler_gaussian_width", 35.),
+            parameters["sampling_freq"] / (parameters["skip_every"] or 1),
+            parameters["directional_Doppler_gaussian_width"],
         )
 
-    fs = parameters["sampling_freq"] / (parameters.get("skip_every") or 1)
+    fs = parameters["sampling_freq"] / (parameters["skip_every"] or 1)
     orders = [0, 1, 2]
     indices, selected_freqs = frequency_symmetric_filtering(
-        xp, fft, nt_sub, fs, parameters["low_freq"], parameters.get("high_freq"),
+        xp, fft, nt_sub, fs, parameters["low_freq"], parameters["high_freq"],
     )
     images = moments(xp, psd[indices], selected_freqs, orders)
     output_dict.update(zip(("moment0", "moment1", "moment2"), images))
-    if "outputs" not in parameters or _output_needed(parameters, "spectrum_line"):
+    if _output_needed(parameters, "spectrum_line"):
         output_dict["spectrum_line"] = xp.mean(psd, axis=(-2, -1))
 
-    if parameters.get("color_Doppler_image", False):
-        for name, default in (("low", [3000, 9000]), ("high", [9000, 18000])):
-            band = parameters.get(f"color_Doppler_{name}_frequency_band", default)
+    if parameters["color_Doppler_image"]:
+        for name in ("low", "high"):
+            band = parameters[f"color_Doppler_{name}_frequency_band"]
             output_dict[f"_color_Doppler_{name}"] = composite_band(
                 xp, backend.gaussian_filter, psd, *band, fs,
-                parameters.get("registration_flatfield_gw", 1.0))
+                parameters["registration_flatfield_gw"])
 
-    if parameters.get("save_spectograms",False) or parameters.get("save_averaged_spectrogram",False):
+    if parameters["save_spectograms"] or parameters["save_averaged_spectrogram"]:
         output_dict["sh_psd"] = psd # the power spectrum density
 
     # ------------------------------------------------------------
     # Frequency bands
     # ------------------------------------------------------------
-    bands = parameters.get("frequency_bands", [])
+    bands = parameters["frequency_bands"]
     ratio_needed = bool(bands) and _output_needed(parameters, "band_ratio")
     ratio_bands = {}
     for k, (f1, f2) in enumerate(
         bands
     ):
-        selected = "outputs" not in parameters or _output_needed(parameters, f"band_{k}_{f1}_{f2}")
+        selected = _output_needed(parameters, f"band_{k}_{f1}_{f2}")
         dependency = ratio_needed and k in (0, len(bands) - 1)
         if not selected and not dependency:
             continue
@@ -479,10 +477,10 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
         output_dict["band_ratio"] = _band_ratio(ratio_bands[0], ratio_bands[len(bands) - 1])
     if _output_needed(parameters, "cumsum"):
         output_dict["cumsum"] = cumsum_frequency(
-            xp, psd, fs, parameters.get("cumsum_threshold", 0.75))
+            xp, psd, fs, parameters["cumsum_threshold"])
 
-    for k, (f1, f2) in enumerate(parameters.get("moments_frequency_ranges") or ()):
-        if "outputs" in parameters and not any(
+    for k, (f1, f2) in enumerate(parameters["moments_frequency_ranges"] or ()):
+        if not any(
             _output_needed(parameters, f"{name}_range_{k}_{f1}_{f2}")
             for name in ("moment0", "moment1", "moment2", "moment0ff")
         ):
@@ -493,7 +491,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
             output_dict[f"moment{order}_{suffix}"] = image
         image = band_moments[0]
         output_dict[f"moment0ff_{suffix}"] = gaussian_flatfield(
-            image, parameters.get("registration_flatfield_gw", 1.0),
+            image, parameters["registration_flatfield_gw"],
             backend.gaussian_filter,
         )
 
@@ -501,7 +499,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
 
     output_dict["moment0ff"] = gaussian_flatfield(
         output_dict["moment0"],
-        parameters.get("registration_flatfield_gw", 1.0),
+        parameters["registration_flatfield_gw"],
         backend.gaussian_filter,
     )
 
@@ -574,8 +572,8 @@ def _process_shack_hartmann(
     # ------------------------------------------------------------
     # Construct Shack-Hartmann subapertures
     # ------------------------------------------------------------
-    pca_index_range = (parameters.get("shack_hartmann_pca_index_range", [0, 16])
-                       if parameters.get("shack_hartmann_image", "moment0") == "pca_sum"
+    pca_index_range = (parameters["shack_hartmann_pca_index_range"]
+                       if parameters["shack_hartmann_image"] == "pca_sum"
                        else None)
     if prop_method == "Fresnel":
         U = construct_subapertures_fresnel(
@@ -586,15 +584,15 @@ def _process_shack_hartmann(
             parameters["z"],
             parameters["pixel_pitch"],
             parameters["low_freq"],
-            parameters.get("high_freq"),
-            parameters["sampling_freq"] / (parameters.get("skip_every") or 1),
+            parameters["high_freq"],
+            parameters["sampling_freq"] / (parameters["skip_every"] or 1),
             frames.shape[0],
             parameters["shack_hartmann_nx_subap"],
             parameters["shack_hartmann_ny_subap"],
             parameters["shack_hartmann_svd_threshold"],
-            sub_aps_process=parameters.get("shack_hartmann_sub_aps_process", "sequential"),
-            svd_block_size_mib=parameters.get("svd_block_size_mib", 8),
-            svd_regularization=parameters.get("shack_hartmann_svd_regularization", 1e-12),
+            sub_aps_process=parameters["shack_hartmann_sub_aps_process"],
+            svd_block_size_mib=parameters["svd_block_size_mib"],
+            svd_regularization=parameters["shack_hartmann_svd_regularization"],
             pca_index_range=pca_index_range,
         )
 
@@ -607,15 +605,15 @@ def _process_shack_hartmann(
             parameters["z"],
             parameters["pixel_pitch"],
             parameters["low_freq"],
-            parameters.get("high_freq"),
-            parameters["sampling_freq"] / (parameters.get("skip_every") or 1),
+            parameters["high_freq"],
+            parameters["sampling_freq"] / (parameters["skip_every"] or 1),
             frames.shape[0],
             parameters["shack_hartmann_nx_subap"],
             parameters["shack_hartmann_ny_subap"],
             parameters["shack_hartmann_svd_threshold"],
-            sub_aps_process=parameters.get("shack_hartmann_sub_aps_process", "sequential"),
-            svd_block_size_mib=parameters.get("svd_block_size_mib", 8),
-            svd_regularization=parameters.get("shack_hartmann_svd_regularization", 1e-12),
+            sub_aps_process=parameters["shack_hartmann_sub_aps_process"],
+            svd_block_size_mib=parameters["svd_block_size_mib"],
+            svd_regularization=parameters["shack_hartmann_svd_regularization"],
             pca_index_range=pca_index_range,
         )
 
@@ -628,24 +626,15 @@ def _process_shack_hartmann(
     # Calculate Shack-Hartmann displacements
     # ------------------------------------------------------------
     shift_diagnostics = {} if output_dict is not None and collect_diagnostics else None
-    if parameters.get("shack_hartmann_graph_laplacian", False):
+    if parameters["shack_hartmann_graph_laplacian"]:
         shifts_y, shifts_x = calculate_displacements_graph_laplacian(
             xp,
             fft,
             U,
             diagnostics=shift_diagnostics,
-            pupil_threshold=parameters.get(
-                "shack_hartmann_pupil_threshold",
-                1.0,
-            ),
-            deviation_threshold=parameters.get(
-                "shack_hartmann_deviation_threshold",
-                3.0,
-            ),
-            shifts_range=parameters.get(
-                "shack_hartmann_shifts_pixel_range_threshold",
-                20.0,
-            ),
+            pupil_threshold=parameters["shack_hartmann_pupil_threshold"],
+            deviation_threshold=parameters["shack_hartmann_deviation_threshold"],
+            shifts_range=parameters["shack_hartmann_shifts_pixel_range_threshold"],
         )
 
     else:
@@ -654,18 +643,9 @@ def _process_shack_hartmann(
             fft,
             U,
             diagnostics=shift_diagnostics,
-            pupil_threshold=parameters.get(
-                "shack_hartmann_pupil_threshold",
-                1.0,
-            ),
-            deviation_threshold=parameters.get(
-                "shack_hartmann_deviation_threshold",
-                3.0,
-            ),
-            shifts_range=parameters.get(
-                "shack_hartmann_shifts_pixel_range_threshold",
-                20.0,
-            ),
+            pupil_threshold=parameters["shack_hartmann_pupil_threshold"],
+            deviation_threshold=parameters["shack_hartmann_deviation_threshold"],
+            shifts_range=parameters["shack_hartmann_shifts_pixel_range_threshold"],
         )
 
     # ------------------------------------------------------------
@@ -692,7 +672,7 @@ def _process_shack_hartmann(
     # ------------------------------------------------------------
     phase = None
 
-    if parameters.get("shack_hartmann_zernike_fit", True):
+    if parameters["shack_hartmann_zernike_fit"]:
 
         if prop_method == "Fresnel":
             coefs, phase = fit_zernike_fresnel(
@@ -704,7 +684,7 @@ def _process_shack_hartmann(
                 parameters["wavelength"],
                 shifts_y,
                 shifts_x,
-                parameters.get("shack_hartmann_zernike_fit_modes"),
+                parameters["shack_hartmann_zernike_fit_modes"],
             )
 
         else:
@@ -718,7 +698,7 @@ def _process_shack_hartmann(
                 parameters["z"],
                 shifts_y,
                 shifts_x,
-                parameters.get("shack_hartmann_zernike_fit_modes"),
+                parameters["shack_hartmann_zernike_fit_modes"],
             )
 
         if output_dict is not None:
@@ -761,7 +741,7 @@ def _get_autofocus_phase_term(parameters, file_reader, diagnostics=None,
 
     Reference batch:
         start = registration_ref_first_frame
-        size  = shack_hartmann_autofocus_batch_size (defaults to batch_size)
+        size  = shack_hartmann_autofocus_batch_size
         reference_frames optionally supplies the already-read raw reference.
 
     Returns
@@ -771,13 +751,11 @@ def _get_autofocus_phase_term(parameters, file_reader, diagnostics=None,
         when autofocus is disabled.
     """
 
-    if not parameters.get("shack_hartmann_autofocus", False):
+    if not parameters["shack_hartmann_autofocus"]:
         return None, None
 
     ref_first_frame = parameters["registration_ref_first_frame"]
-    ref_batch_size = parameters.get(
-        "shack_hartmann_autofocus_batch_size", parameters["batch_size"]
-    )
+    ref_batch_size = parameters["shack_hartmann_autofocus_batch_size"]
 
     logger.info(
         "Running Shack-Hartmann autofocus from reference batch: first_frame=%s, autofocus_batch_size=%s",
@@ -788,7 +766,7 @@ def _get_autofocus_phase_term(parameters, file_reader, diagnostics=None,
     if ref_frames is None:
         ref_frames = file_reader.read_frames(
             first_frame=ref_first_frame, batch_size=ref_batch_size,
-            skip_every=parameters.get("skip_every"),
+            skip_every=parameters["skip_every"],
         )
 
     if ref_frames.shape[0] == 0:
@@ -803,7 +781,7 @@ def _get_autofocus_phase_term(parameters, file_reader, diagnostics=None,
 
     # Apply the same 2D filter to the autofocus reference as to all
     # normal processing batches.
-    if parameters.get("filter2d", False):
+    if parameters["filter2d"]:
         ref_frames = filter_2d(
             backend.xp,
             backend.fft,
@@ -832,8 +810,8 @@ def _get_autofocus_phase_term(parameters, file_reader, diagnostics=None,
         )
 
     reason = None
-    modes = list(parameters.get("shack_hartmann_zernike_fit_modes", [4, 5, 6]))
-    threshold = parameters.get("shack_hartmann_autofocus_z4_threshold_rad", None)
+    modes = list(parameters["shack_hartmann_zernike_fit_modes"])
+    threshold = parameters["shack_hartmann_autofocus_z4_threshold_rad"]
     if threshold is None:
         threshold = np.inf
     values = None if coefs is None else backend.to_numpy(coefs)
@@ -872,7 +850,7 @@ def _get_autofocus_phase_term(parameters, file_reader, diagnostics=None,
 
 def _prepare_batch_frames(parameters, frames, phase_term, result, *, reference_only=False):
     """Apply identical filtering and wavefront corrections to previews and batches."""
-    if parameters.get("filter2d", False):
+    if parameters["filter2d"]:
         frames = filter_2d(
             backend.xp,
             backend.fft,
@@ -882,15 +860,12 @@ def _prepare_batch_frames(parameters, frames, phase_term, result, *, reference_o
 
     # A fixed autofocus correction takes precedence. Rejected autofocus must
     # continue uncorrected rather than falling back to live Shack-Hartmann.
-    if (phase_term is None and not parameters.get("shack_hartmann_autofocus", False)) and parameters.get(
-        "shack_hartmann",
-        False,
-    ):
+    if (phase_term is None and not parameters["shack_hartmann_autofocus"]) and parameters["shack_hartmann"]:
         phase_term = _process_shack_hartmann(
             parameters,
             frames,
             output_dict=result,
-            **({"collect_diagnostics": parameters.get("registration_image") == "shack_hartmann_sub_images"}
+            **({"collect_diagnostics": parameters["registration_image"] == "shack_hartmann_sub_images"}
                if reference_only else {}),
         )
     return frames, phase_term
@@ -929,7 +904,7 @@ def _process_one_batch(
     # ------------------------------------------------------------
     if (
         registration_ref is None
-        and parameters.get("image_registration", False)
+        and parameters["image_registration"]
     ):
         registration_ref = _registration_image(res, parameters)
 
@@ -958,7 +933,7 @@ def _process_one_batch(
                     shift_y=shift_y,
                     shift_x=shift_x,
                     fft=backend.fft,
-                    block_size_mib=parameters.get("registration_block_size_mib", 8),
+                    block_size_mib=parameters["registration_block_size_mib"],
                 )
 
         res["registration"] = backend.xp.stack(
@@ -988,20 +963,20 @@ def _prepare_batch_results(res, parameters):
     """Finish backend operations before the scheduler downloads results."""
     res = dict(res)
     if "sh_psd" in res:
-        if parameters.get("save_spectograms", False):
-            shape = parameters.get("spectrogram_resize_shape", (256, 256))
-            order = parameters.get("spectrogram_resize_order", 1)
+        if parameters["save_spectograms"]:
+            shape = parameters["spectrogram_resize_shape"]
+            order = parameters["spectrogram_resize_order"]
             value = resize_frames(
                 backend.xp, backend.zoom, res["sh_psd"], *shape, order=order
             )
             n_freq, ny, nx = value.shape
-            start = int(n_freq * parameters.get("spectrogram_frequency_start", 0.0))
-            end = int(n_freq * parameters.get("spectrogram_frequency_end", 0.5))
+            start = int(n_freq * parameters["spectrogram_frequency_start"])
+            end = int(n_freq * parameters["spectrogram_frequency_end"])
             value = backend.xp.concatenate((value[:end], value[start + n_freq // 2:]), axis=0)
-            binning = parameters.get("spectrogram_frequency_binning", 4)
+            binning = parameters["spectrogram_frequency_binning"]
             res["spectrograms"] = value.reshape(
                 value.shape[0] // binning, binning, ny, nx).mean(axis=1)
-        if not parameters.get("save_averaged_spectrogram", False):
+        if not parameters["save_averaged_spectrogram"]:
             del res["sh_psd"]
     return res
 
@@ -1021,24 +996,23 @@ def _append_numpy_results(output, res, parameters, batch_index, num_batches):
 def _finalize_spatial_result(result, parameters):
     """Square scalar maps before rendering Doppler colors on the same backend."""
     result = dict(result)
-    if parameters.get("square", False):
+    if parameters["square"]:
         for key, value in result.items():
             if (value.ndim == 2 and not key.startswith("shack_hartmann_")
                     and key not in {"registration", "registration_ecc", "eigen_spectrogram"}):
                 size = max(value.shape)
                 result[key] = resize_frames(backend.xp, backend.zoom, value, size, size)
     # Export the same registered/resized scalar maps used for the HSV composite.
-    if "outputs" in parameters:
-        for name, internal in (("directional_Doppler_m0_positive", "_directional_Doppler_pos"),
-                               ("directional_Doppler_m0_negative", "_directional_Doppler_neg")):
-            if internal in result and _output_needed(parameters, name):
-                result[name] = result[internal]
+    for name, internal in (("directional_Doppler_m0_positive", "_directional_Doppler_pos"),
+                           ("directional_Doppler_m0_negative", "_directional_Doppler_neg")):
+        if internal in result and _output_needed(parameters, name):
+            result[name] = result[internal]
     finish_doppler_images(result, backend.xp, parameters)
     return result
 
 
 def _square_spectrum(spectrum, parameters):
-    if parameters.get("square", False):
+    if parameters["square"]:
         size = max(spectrum.shape[-2:])
         return resize_frames(backend.xp, backend.zoom, spectrum, size, size)
     return spectrum
@@ -1064,11 +1038,11 @@ def _preview(file_path, parameters, *, save_output=True):
 def _preview_prepared(reader, parameters, *, save_output):
     first, size = _reference_batch(parameters)
     raw_frames = reader.read_frames(
-        first_frame=first, batch_size=size, skip_every=parameters.get("skip_every"))
+        first_frame=first, batch_size=size, skip_every=parameters["skip_every"])
     autofocus_frames = None
-    if (parameters.get("shack_hartmann_autofocus", False)
+    if (parameters["shack_hartmann_autofocus"]
             and first == parameters["registration_ref_first_frame"]
-            and size == parameters.get("shack_hartmann_autofocus_batch_size", parameters["batch_size"])):
+            and size == parameters["shack_hartmann_autofocus_batch_size"]):
         autofocus_frames = raw_frames
     diagnostics = {} if save_output else None
     phase, coefs = _get_autofocus_phase_term(
@@ -1087,7 +1061,7 @@ def _preview_prepared(reader, parameters, *, save_output):
         reference = backend.to_numpy(_compute_reference_image(parameters, frames, phase, kernel)).copy()
         frames = backend.to_backend(_frame_stack(reader.read_frames(
             first_frame=parameters["first_frame"], batch_size=parameters["batch_size"],
-            skip_every=parameters.get("skip_every"),
+            skip_every=parameters["skip_every"],
         ))).astype(backend.xp.float32, copy=False)
     result, batch_reference = _process_one_batch(
         parameters, frames, phase_term=phase, propagation_kernel=kernel)
@@ -1097,30 +1071,17 @@ def _preview_prepared(reader, parameters, *, save_output):
     if coefs is not None:
         result["shack_hartmann_autofocus_zernike_coefs"] = backend.to_numpy(coefs)
     result = _finalize_spatial_result(result, parameters)
-    if "sh_psd" in result and "outputs" not in parameters:
-        result["sh_psd"] = _square_spectrum(result["sh_psd"], parameters)
-    output = {key: backend.to_numpy(value) for key, value in result.items()}
-    output.update(diagnostics)
-    if "outputs" in parameters:
-        output = _prepare_batch_results(result, parameters)
-        with DefaultOutput(reader, parameters, custom_relative_path="preview") as destination:
-            destination.add_batch({key: backend.to_numpy(value) for key, value in output.items()
-                                   if key not in {"sh_psd", "shack_hartmann_autofocus_zernike_coefs"}}, 0)
-            if "sh_psd" in output:
-                destination.write_static("averaged_spectrogram", backend.to_numpy(
-                    _square_spectrum(output["sh_psd"], parameters)))
-            if coefs is not None:
-                destination.write_static("shack_hartmann_autofocus_zernike_coefs", backend.to_numpy(coefs))
-            for key, value in (diagnostics or {}).items():
-                destination.write_static(key, backend.to_numpy(value))
-    else:
-        for name in ("svd_eigenvalues", "svd_dc_spatial"):
-            if name in output:
-                output[name] = output[name][None, :]
-        save_outputs(file_reader=reader, output=output, parameters=parameters,
-                     custom_relative_path="preview",
-                     num_saving_workers=parameters.get("num_saving_workers", 0),
-                     saving_queue_depth=parameters.get("saving_queue_depth"))
+    output = _prepare_batch_results(result, parameters)
+    with DefaultOutput(reader, parameters, custom_relative_path="preview") as destination:
+        destination.add_batch({key: backend.to_numpy(value) for key, value in output.items()
+                               if key not in {"sh_psd", "shack_hartmann_autofocus_zernike_coefs"}}, 0)
+        if "sh_psd" in output:
+            destination.write_static("averaged_spectrogram", backend.to_numpy(
+                _square_spectrum(output["sh_psd"], parameters)))
+        if coefs is not None:
+            destination.write_static("shack_hartmann_autofocus_zernike_coefs", backend.to_numpy(coefs))
+        for key, value in (diagnostics or {}).items():
+            destination.write_static(key, backend.to_numpy(value))
     return reference
 
 
@@ -1130,17 +1091,9 @@ def process(file_path, parameters, progress_callback=None):
     if not batch_indices:
         return
 
-    if "outputs" in parameters:
-        with DefaultOutput(file_reader, parameters) as destination:
-            _process_to_output(file_reader, parameters, batch_indices,
-                               destination, progress_callback)
-    elif parameters.get("live_saving", True):
-        with OutputClass(file_reader, parameters) as destination:
-            _process_to_output(file_reader, parameters, batch_indices,
-                               destination, progress_callback)
-    else:
+    with DefaultOutput(file_reader, parameters) as destination:
         _process_to_output(file_reader, parameters, batch_indices,
-                           None, progress_callback)
+                           destination, progress_callback)
 
 
 def _process_to_output(file_reader, parameters, batch_indices, destination,
@@ -1148,12 +1101,12 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
     check_cancelled(progress_callback)
     batch_size = parameters["batch_size"]
     first_frame = parameters["first_frame"]
-    buffered = (destination is None or not parameters.get("live_saving", True)
-                or parameters.get("image_registration_with_ecc", False))
+    buffered = (destination is None or not parameters["live_saving"]
+                or parameters["image_registration_with_ecc"])
     output = {}
 
     registration_ref = None
-    explicit_reference = parameters.get("image_registration", False) and (
+    explicit_reference = parameters["image_registration"] and (
         parameters["registration_ref_first_frame"] != first_frame
         or parameters["registration_ref_batch_size"] != batch_size
     )
@@ -1162,13 +1115,13 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
         ref_frames = backend.to_backend(_frame_stack(file_reader.read_frames(
             first_frame=parameters["registration_ref_first_frame"],
             batch_size=parameters["registration_ref_batch_size"],
-            skip_every=parameters.get("skip_every"),
+            skip_every=parameters["skip_every"],
         ))).astype(backend.xp.float32, copy=False)
 
     autofocus_diagnostics = {}
     autofocus_frames = None
-    if (ref_frames is not None and parameters.get("shack_hartmann_autofocus", False)
-            and parameters.get("shack_hartmann_autofocus_batch_size", batch_size)
+    if (ref_frames is not None and parameters["shack_hartmann_autofocus"]
+            and parameters["shack_hartmann_autofocus_batch_size"]
             == parameters["registration_ref_batch_size"]):
         autofocus_frames = ref_frames
     autofocus_phase_term, auto_coefs = _get_autofocus_phase_term(
@@ -1188,7 +1141,7 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
         )
 
     aggregates = {}
-    ecc_enabled = parameters.get("image_registration_with_ecc", False)
+    ecc_enabled = parameters["image_registration_with_ecc"]
 
     def prepare_result(result):
         result = _prepare_batch_results(result, parameters)
@@ -1203,7 +1156,7 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
         return result
 
     def consume_result(index, result):
-        if "outputs" in parameters and not ecc_enabled:
+        if not ecc_enabled:
             result = {key: value for key, value in result.items()
                       if key == "sh_psd" or _output_needed(parameters, key)}
         if buffered:
@@ -1226,12 +1179,12 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
 
     registration_ref = run_batches(
         file_reader, batch_indices, batch_size, process_batch, consume_result,
-        skip_every=parameters.get("skip_every"),
+        skip_every=parameters["skip_every"],
         registration_ref=registration_ref,
-        registration_enabled=parameters.get("image_registration", False),
-        workers=parameters.get("numpy_num_workers", 8),
-        cupy_async=parameters.get("cupy_async", True),
-        cupy_prefetch_depth=parameters.get("cupy_prefetch_depth", 4),
+        registration_enabled=parameters["image_registration"],
+        workers=parameters["numpy_num_workers"],
+        cupy_async=parameters["cupy_async"],
+        cupy_prefetch_depth=parameters["cupy_prefetch_depth"],
         prepare_result=prepare_result,
         progress_callback=progress_callback,
     )
@@ -1259,9 +1212,9 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
     # ECC Image Registration at the end
     # ------------------------------------------------------------
 
-    if parameters.get("image_registration_with_ecc", False):
+    if parameters["image_registration_with_ecc"]:
         logger.info("Running Registration ECC algo:")
-        registration_ecc = register_with_ecc(_registration_image(output, parameters, stacked=True),radius=parameters.get("registration_ecc_radius",0.8),iterations=300,eps=1e-6, progress_callback=progress_callback, ecc_min_threshold=parameters.get("registration_ecc_min_threshold",0.7))
+        registration_ecc = register_with_ecc(_registration_image(output, parameters, stacked=True),radius=parameters["registration_ecc_radius"],iterations=300,eps=1e-6, progress_callback=progress_callback, ecc_min_threshold=parameters["registration_ecc_min_threshold"])
 
 
         for key in output :
@@ -1301,8 +1254,8 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
     if destination is None:
         output.update(autofocus_diagnostics)
         save_outputs(file_reader=file_reader, output=output, parameters=parameters,
-                     num_saving_workers=parameters.get("num_saving_workers", 0),
-                     saving_queue_depth=parameters.get("saving_queue_depth"))
+                     num_saving_workers=parameters["num_saving_workers"],
+                     saving_queue_depth=parameters["saving_queue_depth"])
         return
 
     static_names = {"averaged_spectrogram", "shack_hartmann_autofocus_zernike_coefs"}

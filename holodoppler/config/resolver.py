@@ -250,3 +250,27 @@ def resolve_frequency_bounds(parameters):
         if key in resolved:
             resolved[key] = band(resolved[key])
     return resolved
+
+
+def resolve_derived_parameters(p):
+    """Derive pipeline settings after resolving acquisition metadata."""
+    from numbers import Real
+    name = p["pipeline_name"]
+    if name == "default":
+        from holodoppler.saving.default_output import computation_parameters
+        p = computation_parameters(p)
+    elif name == "fast":
+        from .validation.fast import FFT_MAPS, PCA_MAPS
+        if isinstance(p["pixel_pitch"], Real):
+            p["pixel_pitch"] = (p["pixel_pitch"],) * 2
+        if p["outputs"] == "auto":
+            maps = FFT_MAPS if p["mode"] == "fft" else PCA_MAPS
+            p["outputs"] = {key: ["h5"] for key in maps}
+    elif name == "lsci":
+        p["batch_size"] = p["lsci_time_window_size"]
+        p["output_frame_stride"] = p["batch_stride"] = p["lsci_time_window_stride"]
+    elif name == "sliding_shack_hartmann":
+        p.setdefault("registration_ref_first_frame", p["first_frame"])
+        if p["registration_ref_batch_size"] is None:
+            p["registration_ref_batch_size"] = p["batch_size"]
+    return p

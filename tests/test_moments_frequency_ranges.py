@@ -28,8 +28,8 @@ def cpu():
 
 
 def parameters(**changes):
-    p = yaml.safe_load((ROOT / "parameters/default_parameters_default.yaml").read_text())
-    p.pop("outputs", None)  # Exercise the legacy computation and saving contract.
+    p = yaml.safe_load((ROOT / "parameters/defaults/default.yaml").read_text())
+    p["outputs"] = {key: ["h5"] for key in ("moment*", "band_*", "spectrum_line", "svd_*", "pc_sum_*", "averaged_spectrogram")}
     p.update(pca_compute=False, compute_gaussian_width=False)
     p.update(backend="numpy", batch_size=8, batch_stride=8, first_frame=0,
              end_frame=-1, sampling_freq=1000, low_freq=0, high_freq=450,
@@ -147,7 +147,8 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
     snapshots = []
     for live in (True, False):
         captured.clear()
-        p = parameters(live_saving=live, square=True, image_registration_with_ecc=ecc,
+        p = parameters(outputs={"moment0": ["h5"], "moment*_range_*_time_projection": ["png"]},
+                       live_saving=live, square=True, image_registration_with_ecc=ecc,
                        resize_averaged_images=True, num_saving_workers=2)
         main_default.process(reader.file_path, p)
         path = next(tmp_path.rglob("*_output.h5"))
@@ -159,13 +160,13 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
         assert not any(key.startswith("moment1ff") for key in arrays)
         for key, value in arrays.items():
             assert value.shape == (2, 10, 10)
-            with Image.open(path.parent.parent / "png" / f"{key}.png") as image:
+            with Image.open(path.parent.parent / "png" / f"{key}_time_projection.png") as image:
                 assert image.size == (20, 20)
         snapshots.append(arrays)
     for key in snapshots[0]:
         np.testing.assert_allclose(snapshots[0][key], snapshots[1][key])
     if ecc:
-        assert len(ecc_calls) == 30  # Four moments, eight range maps, and three SVD maps per run.
+        assert len(ecc_calls) == 24  # Four moments and eight range maps per run.
     captured.clear()
     main_default.preview(reader.file_path, p)
     path = next(tmp_path.rglob("preview_output.h5"))
@@ -173,10 +174,10 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
         assert not any("_range_" in key for key in handle)
     assert len(captured) == 8
     assert not any(key.startswith("moment1ff") for key in captured)
-    assert captured["moment0ff_range_0_0_250"].shape == (10, 10)
+    assert captured["moment0ff_range_0_0_250"][0].shape == (10, 10)
     assert not list(path.parent.parent.rglob("moment1ff*"))
-    with Image.open(path.parent.parent / "png/moment0ff_range_0_0_250.png") as image:
-        assert image.size == (10, 10)  # Preview is a standalone image.
+    with Image.open(path.parent.parent / "png/moment0ff_range_0_0_250_time_projection.png") as image:
+        assert image.size == (20, 20)  # Preview projection uses the same resizing rule.
 
 
 @pytest.mark.parametrize("mode, workers", [("legacy", None), ("bundle", 0), ("bundle", 2), ("stream", 0), ("stream", 2)])

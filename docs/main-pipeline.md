@@ -9,14 +9,14 @@ The other registered pipelines (`lsci`, `pca_accumulation`,
 ## Entry points and ownership
 
 ```bash
-holodoppler preview path/to/recording.holo parameters/default_parameters_default.yaml
-holodoppler process path/to/recording.holo parameters/default_parameters_default.yaml
+holodoppler preview path/to/recording.holo parameters/defaults/default.yaml
+holodoppler process path/to/recording.holo parameters/defaults/default.yaml
 ```
 
 To override the profile's backend for one run:
 
 ```bash
-holodoppler process path/to/recording.holo parameters/default_parameters_default.yaml --backend numpy
+holodoppler process path/to/recording.holo parameters/defaults/default.yaml --backend numpy
 ```
 
 The current profile uses these controls (excerpt, not a complete configuration):
@@ -33,6 +33,10 @@ the temporal FFT, and uses `moment0`, `moment0ff`, `moment1`, and `moment2`
 throughout computation, registration, rendering, and saving.
 
 The CLI loads YAML/JSON, applies overrides, and dispatches using `pipeline_name`.
+The private `_prepare_input()` calls the shared `prepare_parameters()` to merge
+the supplied settings over `parameters/defaults/default.yaml`, resolve recording
+metadata, derive computation flags and validate the resulting configuration.
+Reference and preview batch checks remain local to the default pipeline.
 The lazy registry maps `default` to `main_default.process` and `preview_default`
 to `main_default.preview`. The registry forwards callbacks only when the called
 function accepts them.
@@ -361,7 +365,7 @@ The shared `run_batches()` always delivers results in input order:
   bounds all admitted batches, including pending reads. Consumption waits for
   the oldest result's download.
 
-With `live_saving: true` and ECC disabled, results go straight to `OutputClass`.
+With `live_saving: true` and ECC disabled, results go straight to `DefaultOutput`.
 With live saving disabled, temporal outputs are allocated after the first result
 and retained for all batches. **ECC forces this buffering even with live saving
 enabled.** On GPU, the full-PSD aggregate stays on device until finalization;
@@ -519,8 +523,8 @@ HDF5 and CSV use shape `(batches, temporal_components)`, with one batch per row.
 
 The optional `eigen_spectrogram` output stores the power spectrum of every main
 SVD temporal mode, including both removed and retained modes. Enable it with
-`outputs: {eigen_spectrogram: [h5]}`; it is disabled in the shipped profiles and
-is not computed by legacy configurations without `outputs`. Each batch provides
+`outputs: {eigen_spectrogram: [h5]}`. The canonical default enables this export.
+Each batch provides
 a real 2D `(mode, frequency)` array; HDF5 stacks these as `(batch, mode, frequency)`.
 Rows follow the descending eigenvalues in `svd_eigenvalues`. Columns follow
 `fftshift(fftfreq(batch_size, d=1/fs))`, where
@@ -716,7 +720,7 @@ cannot become a video merely because its last axis happens to have length 3 or 4
 Incompatible dataset/format pairs warn once with their name, shape, and reason,
 while compatible exports continue. Actual encoder and filesystem failures raise.
 
-YAML without `outputs` retains the legacy saving behavior. Other pipelines keep
-their existing interfaces. The default pipeline uses the new selection in saved
-previews as well as streaming and buffered processing; display-only previews
-continue computing only their registration reference.
+Omitting `outputs` inherits all export rules in the canonical default YAML.
+An explicit mapping replaces those rules, and `outputs: {}` disables all exports.
+The same rules apply to saved previews and full processing. Display-only
+previews compute only their registration reference.

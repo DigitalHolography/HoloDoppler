@@ -1,7 +1,7 @@
 """Regression checks for power, averaging, backend selection and moment names."""
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, MagicMock
 
 import numpy as np
 import pytest
@@ -17,9 +17,9 @@ from holodoppler.pipelines import main_default as pipeline
 
 
 def parameters(**updates):
-    path = Path(__file__).resolve().parents[1] / "parameters/default_parameters_default.yaml"
+    path = Path(__file__).resolve().parents[1] / "parameters/defaults/default.yaml"
     result = yaml.safe_load(path.read_text())
-    result.pop("outputs", None)
+    result["outputs"] = {key: ["h5"] for key in ("moment*", "band_*", "spectrum_line", "svd_*", "pc_sum_*", "averaged_spectrogram")}
     result.update(pca_compute=False, compute_gaussian_width=False)
     result.update(
         backend="numpy", sampling_freq=800, pixel_pitch=[1e-6, 1e-6], z=.1,
@@ -323,7 +323,7 @@ def test_psd_mean_uses_all_complete_batches(monkeypatch, live, ecc, workers):
 def test_cli_backend_override_reaches_each_default_entrypoint(monkeypatch, mode, selection):
     monkeypatch.setattr(command, "configure_logging", lambda: None)
     args = SimpleNamespace(tictoc=False, debug=False, backend=selection, dynamic_options={})
-    p = _apply_cli_overrides(parameters(), args)
+    p = _apply_cli_overrides(parameters(outputs={}), args)
     reader = SimpleNamespace(extension=".raw", total_frames=0)
     monkeypatch.setattr(pipeline, "FileReader", lambda path: reader)
     choose = Mock(wraps=backend.set_backend)
@@ -335,7 +335,7 @@ def test_cli_backend_override_reaches_each_default_entrypoint(monkeypatch, mode,
         reader.read_frames = lambda **kw: np.ones((8, 3, 5), np.float32)
         monkeypatch.setattr(pipeline, "_process_one_batch", lambda *a, **kw:
             ({f"moment{suffix}": np.ones((3, 5)) for suffix in ("0", "0ff", "1", "2")}, None))
-        monkeypatch.setattr(pipeline, "save_outputs", lambda **kw: None)
+        monkeypatch.setattr(pipeline, "DefaultOutput", MagicMock())
     _run_pipeline(Path("input.raw"), p, mode)
     choose.assert_called_once_with(selection)
     assert backend.get_backend_name() == "numpy"

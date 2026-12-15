@@ -77,7 +77,8 @@ def test_autofocus_guard(monkeypatch, z4, accepted, modes, failure, threshold):
         return np.ones((2, 2), dtype=complex)
     monkeypatch.setattr(main_default, "_process_shack_hartmann", sense)
     reader = SimpleNamespace(total_frames=4, read_frames=Mock(return_value=np.ones((4, 2, 2))))
-    params = dict(shack_hartmann_autofocus_z4_threshold_rad=threshold, shack_hartmann_autofocus=True, registration_ref_first_frame=0,
+    params = dict(filter2d=False, skip_every=1, shack_hartmann_autofocus_batch_size=4,
+                  shack_hartmann_autofocus_z4_threshold_rad=threshold, shack_hartmann_autofocus=True, registration_ref_first_frame=0,
                   batch_size=4, shack_hartmann_zernike_fit_modes=modes)
     diagnostics = {}
     phase, coefs = main_default._get_autofocus_phase_term(params, reader, diagnostics)
@@ -118,7 +119,7 @@ def test_invalid_threshold(threshold):
     from holodoppler.config.validation import validate_main_parameters
     import yaml
     from pathlib import Path
-    parameters = yaml.safe_load((Path(__file__).resolve().parents[1] / "parameters/default_parameters_default.yaml").read_text())
+    parameters = yaml.safe_load((Path(__file__).resolve().parents[1] / "parameters/defaults/default.yaml").read_text())
     parameters.update(sampling_freq=1000, z=.1, wavelength=852e-9, pixel_pitch=[1e-6, 1e-6], spatial_propagation="Fresnel",
                       shack_hartmann_autofocus_z4_threshold_rad=threshold)
     with pytest.raises((TypeError, ValueError), match="shack_hartmann_autofocus_z4_threshold_rad"):
@@ -132,7 +133,7 @@ def test_rejected_autofocus_does_not_fall_back_to_live(monkeypatch):
     monkeypatch.setattr(main_default, "_process_batch", process)
     frames = np.ones((4, 2, 2))
     main_default._process_one_batch(
-        {"shack_hartmann_autofocus": True, "shack_hartmann": True}, frames,
+        {"filter2d": False, "image_registration": False, "shack_hartmann_autofocus": True, "shack_hartmann": True}, frames,
         phase_term=None)
     sense.assert_not_called()
     assert process.call_args.kwargs["phase_term"] is None

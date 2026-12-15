@@ -77,7 +77,7 @@ def test_pipeline_resolves_per_recording(monkeypatch, extension):
         footer={"compute_settings": {"image_rendering": {}}, "info": {"camera_fps": 1600}},
         header=SimpleNamespace(extra={"FrameRate": 1600}))
     source = "use_holovibes" if extension == ".holo" else "use_metadata"
-    config = parameters(sampling_freq=source, skip_every=2, low_freq=0, high_freq="end",
+    config = parameters(outputs={}, sampling_freq=source, skip_every=2, low_freq=0, high_freq="end",
                         frequency_bands=((0, "nyquist"),), moments_frequency_ranges=((0, "end"),))
     for module, prepare in ((main_default, main_default._prepare_input),
                             (pipeline, pipeline.prepare_input)):

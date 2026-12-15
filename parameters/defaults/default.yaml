@@ -85,6 +85,10 @@ frequency_bands:
   - [3000, 6000]
   - [9000, 18000]
 
+# Frequency ranges for different cutoffs of the psd in Hz. It will give the moments 0 anf moment 0 flatfielded, moment 1 and 2 
+# of the psd in the symmetric frequency range
+moments_frequency_ranges: false
+
 # Image registration
 registration_image: moment0ff # Exact computed image key; unavailable keys warn and fall back to moment0ff.
 registration_flatfield_gw: 35.0 # Gaussian width for flatfield normalization

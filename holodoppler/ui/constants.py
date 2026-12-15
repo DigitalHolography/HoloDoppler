@@ -3,7 +3,7 @@ from __future__ import annotations
 APP_NAME = "HoloDoppler"
 APPDATA_SLUG = "HoloDoppler"
 
-DEFAULT_PARAMETERS_NAME = "default_parameters_default.yaml"
+DEFAULT_PARAMETERS_NAME = "defaults/default.yaml"
 LOADED_PARAMETERS_NAME = "loaded_parameters.json"
 APP_SETTINGS_NAME = "app_settings.json"
 

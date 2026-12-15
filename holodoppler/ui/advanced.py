@@ -180,11 +180,12 @@ class AdvancedView(ttk.Frame):
 
     def refresh_parameter_choices(self, *, load_selected: bool = False) -> None:
         files = self.store.parameter_files()
-        self.parameter_paths = {path.name: path for path in files}
+        self.parameter_paths = {path.relative_to(self.store.parameters_dir).as_posix(): path for path in files}
         self.parameter_combo.configure(values=list(self.parameter_paths))
 
         selected = self.store.selected_parameters_path()
-        label = selected.name if selected.name in self.parameter_paths else self.store.current_parameters_label()
+        label = next((name for name, path in self.parameter_paths.items() if path == selected),
+                     self.store.current_parameters_label())
         self.parameter_var.set(label)
         try:
             data = self.store.load_selected_parameters() if load_selected else self.store.load_current_parameters()

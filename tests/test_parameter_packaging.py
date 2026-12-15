@@ -13,12 +13,13 @@ from holodoppler.ui import paths, settings_store
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT = "default_parameters_default.yaml"
+DEFAULT = "defaults/default.yaml"
 
 
 def preset(directory, contents="pipeline_name: default\n"):
     directory.mkdir(parents=True, exist_ok=True)
     file = directory / DEFAULT
+    file.parent.mkdir(exist_ok=True)
     file.write_text(contents, encoding="utf-8")
     return file
 
@@ -57,7 +58,7 @@ def test_checkout_presets_do_not_depend_on_working_directory(tmp_path, monkeypat
 
 def test_installed_package_presets(tmp_path, monkeypatch):
     package = tmp_path / "site-packages" / "holodoppler"
-    monkeypatch.setattr(paths, "__file__", str(package / "ui" / "paths.py"))
+    monkeypatch.setattr("holodoppler.config.defaults.__file__", str(package / "ui" / "paths.py"))
     preset(package / "parameters")
     monkeypatch.chdir(tmp_path)
     assert paths.parameters_dir() == package / "parameters"
@@ -77,7 +78,7 @@ def test_frozen_presets_prefer_installed_files_then_bundle(tmp_path, monkeypatch
 
 
 def test_missing_presets_report_the_expected_locations(tmp_path, monkeypatch):
-    monkeypatch.setattr(paths, "__file__", str(tmp_path / "package" / "ui" / "paths.py"))
+    monkeypatch.setattr("holodoppler.config.defaults.__file__", str(tmp_path / "package" / "ui" / "paths.py"))
     with pytest.raises(FileNotFoundError, match="Parameter presets not found"):
         paths.parameters_dir()
 
@@ -91,10 +92,10 @@ def test_ui_seeds_canonical_presets_without_overwriting_user_files(tmp_path, mon
     store = settings_store.SettingsStore()
     store.initialize()
     assert "z: 123" in custom.read_text()
-    for source in (ROOT / "parameters").glob("*.yaml"):
-        target = store.parameters_dir / source.name
+    for source in (ROOT / "parameters").rglob("*.yaml"):
+        target = store.parameters_dir / source.relative_to(ROOT / "parameters")
         assert target.is_file()
-        if source.name != DEFAULT:
+        if source.name != "default.yaml":
             assert target.read_bytes() == source.read_bytes()
 
 
@@ -107,9 +108,9 @@ def test_installer_copies_and_validates_the_canonical_presets(tmp_path, monkeypa
     build_installer._validate_parameter_presets()
     target = tmp_path / "payload" / "parameters"
     build_installer._copy_parameter_presets(target)
-    assert {file.name for file in target.iterdir()} == {DEFAULT, "custom.json"}
-    for file in target.iterdir():
-        assert file.read_bytes() == (source / file.name).read_bytes()
+    assert {file.relative_to(target).as_posix() for file in target.rglob("*.*")} == {DEFAULT, "custom.json"}
+    for file in target.rglob("*.*"):
+        assert file.read_bytes() == (source / file.relative_to(target)).read_bytes()
     (source / "bad.yaml").write_text("- invalid\n- parameter object")
     with pytest.raises(ValueError, match="must contain an object"):
         build_installer._validate_parameter_presets()
@@ -124,7 +125,7 @@ def test_pyinstaller_collects_current_presets_directly(tmp_path, monkeypatch):
     build_installer._run_pyinstaller(console=False)
     command = commands[0]
     added = [command[index + 1] for index, option in enumerate(command) if option == "--add-data"]
-    assert added == [f"{file}{os.pathsep}parameters" for file in build_installer._parameter_preset_files()]
+    assert added == [f"{file}{os.pathsep}parameters/{file.parent.name}" for file in build_installer._parameter_preset_files()]
 
 
 def test_wheel_and_source_distribution_include_canonical_presets(tmp_path):
@@ -134,13 +135,13 @@ def test_wheel_and_source_distribution_include_canonical_presets(tmp_path):
         "sdist", "--dist-dir", str(tmp_path / "dist"),
     ], cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
-    sources = list((ROOT / "parameters").glob("*.yaml"))
+    sources = list((ROOT / "parameters").rglob("*.yaml"))
     saving_sources = list((ROOT / "holodoppler" / "saving").glob("*.py"))
     wheel = next((tmp_path / "dist").glob("*.whl"))
     site = tmp_path / "installed"
     with zipfile.ZipFile(wheel) as archive:
         for source in sources:
-            assert archive.read(f"holodoppler/parameters/{source.name}") == source.read_bytes()
+            assert archive.read(f"holodoppler/parameters/{source.relative_to(ROOT / 'parameters').as_posix()}") == source.read_bytes()
         assert "holodoppler/saving.py" not in archive.namelist()
         for source in saving_sources:
             assert archive.read(f"holodoppler/saving/{source.name}") == source.read_bytes()
@@ -148,7 +149,7 @@ def test_wheel_and_source_distribution_include_canonical_presets(tmp_path):
     with tarfile.open(next((tmp_path / "dist").glob("*.tar.gz"))) as archive:
         names = archive.getnames()
         for source in sources:
-            name = next(name for name in names if name.endswith(f"/parameters/{source.name}"))
+            name = next(name for name in names if name.endswith(f"/parameters/{source.relative_to(ROOT / 'parameters').as_posix()}"))
             assert archive.extractfile(name).read() == source.read_bytes()
         for source in saving_sources:
             name = next(name for name in names if name.endswith(f"/holodoppler/saving/{source.name}"))

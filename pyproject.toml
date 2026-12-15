@@ -48,7 +48,7 @@ advanced = [
 holodoppler = [
   "ui/assets/*",
 ]
-"holodoppler.parameters" = ["*.yaml", "*.yml", "*.json"]
+"holodoppler.parameters" = ["defaults/*.yaml", "presets/*.yaml"]
 
 [project.scripts]
 holodoppler = "holodoppler.__main__:main"

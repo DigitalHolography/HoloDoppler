@@ -16,3 +16,6 @@ mode: fft
 frequency_ranges: [[4, 31], [33, 60]]
 svd_filter: 0 # Positive removes largest modes, negative removes smallest.
 # Optional outputs mapping. Defaults to uncompressed HDF5 for each active map.
+
+h5compression: 0
+outputs: auto

@@ -36,16 +36,44 @@ grouped accumulation, and deferred saving. [Fast pipeline guide](docs/fast-pipel
 See [How the main pipeline works](docs/main-pipeline.md) for the processing
 stages, data flow, execution modes, and remaining design concerns. 
 
+### Configuration defaults and presets
+
+Each pipeline loads `parameters/defaults/<pipeline_name>.yaml` before applying
+your configuration and CLI overrides. The filename of your configuration is
+arbitrary. For example, both files in `parameters/presets/` select the
+`default` pipeline. The separate `fast` pipeline uses `defaults/fast.yaml`.
+
+A partial configuration can be as short as
+
+```yaml
+pipeline_name: default
+backend: numpy
+outputs:
+  moment0: [h5]
+```
+
+**Upgrading older configurations** — omitted settings now inherit the canonical
+YAML values, including registration, autofocus, and export settings. Check the
+reference batch sizes and PCA window when processing short recordings.
+For the default pipeline, omitting `outputs` enables the canonical export list.
+An explicit mapping replaces the entire list, and `outputs: {}` disables exports.
+Fast uses `outputs: auto` to choose HDF5 datasets for the selected mode.
+
+Update scripts that reference the previous flat filenames. For example,
+`parameters/default_parameters_default.yaml` moved to
+`parameters/defaults/default.yaml`. The GUI seeds editable copies of both
+directories and keeps existing user files.
+
 ### Preview
 
 ```bash
-holodoppler preview "D:\path\to\holo.holo" "./parameters/default_parameters_default.yaml"
+holodoppler preview "D:\path\to\holo.holo" "./parameters/defaults/default.yaml"
 ```
 
 ### Process
 
 ```bash
-holodoppler process "D:\path\to\holo.holo" "./parameters/default_parameters_default.yaml"
+holodoppler process "D:\path\to\holo.holo" "./parameters/defaults/default.yaml"
 ```
 
 ### Run the GUI
@@ -81,7 +109,7 @@ but return the registration-reference image too.
 ### Run a Batch of Files in CLI
 
 ```bash
-holodoppler process --batch "path/to/files.txt" "./parameters/default_parameters_debug.json"
+holodoppler process --batch "path/to/files.txt" "./parameters/defaults/default.yaml"
 ```
 
 Give a `.txt` file with one `.holo` or `.cine` path per line.
@@ -89,7 +117,7 @@ You can also give a folder to process all `.holo` and `.cine` files directly
 inside it, without searching subfolders:
 
 ```bash
-holodoppler process --batch "path/to/recordings" "./parameters/default_parameters_debug.json"
+holodoppler process --batch "path/to/recordings" "./parameters/defaults/default.yaml"
 ```
 
 ### Processing and saving workers in the default pipeline

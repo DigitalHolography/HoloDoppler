@@ -73,7 +73,7 @@ def test_pca_subimages_match_svd_oracle_and_skip_filters(monkeypatch, method, mo
 
 def parameters(**changes):
     params = yaml.safe_load((Path(__file__).resolve().parents[1]
-                            / 'parameters/default_parameters_default.yaml').read_text())
+                            / 'parameters/defaults/default.yaml').read_text())
     params.update(z=.1, pixel_pitch=[1e-6, 1e-6], sampling_freq=1000,
                   low_freq=0, high_freq=500, shack_hartmann=True,
                   shack_hartmann_image='pca_sum', shack_hartmann_pca_index_range=[2, 6],

@@ -36,7 +36,7 @@ def test_dynamic_value_conversion(text, expected):
 def test_list_overrides_reach_pipeline_configuration(command, equals):
     options = {"zero_padding": "[10,10]", "pixel_pitch": "[1e-6, 2e-6,]",
                "frequency_bands": "[[0,200],[200,400]]"}
-    argv = [command, "README.md", "parameters/default_parameters_default.yaml"]
+    argv = [command, "README.md", "parameters/defaults/default.yaml"]
     for key, value in options.items():
         argv.extend([f"--{key}={value}"] if equals else [f"--{key}", value])
     argv.extend(["--debug", "--svd_threshold=2", "--filter2d=false"])

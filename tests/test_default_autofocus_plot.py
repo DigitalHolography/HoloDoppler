@@ -28,9 +28,10 @@ def test_autofocus_png(tmp_path, monkeypatch, entrypoint, autofocus, skip_every,
     monkeypatch.setattr(backend, "to_backend", np.asarray)
     monkeypatch.setattr(backend, "to_numpy", np.asarray)
 
-    defaults = Path(__file__).resolve().parents[1] / "parameters/default_parameters_default.yaml"
+    defaults = Path(__file__).resolve().parents[1] / "parameters/defaults/default.yaml"
     parameters = yaml.safe_load(defaults.read_text(encoding="utf-8"))
-    parameters.pop("outputs", None)  # Exercise the legacy computation and saving contract.
+    parameters["outputs"] = {key: value for key, value in parameters["outputs"].items()
+                             if key.startswith("shack_hartmann_autofocus")}
     parameters.update(pca_compute=False, compute_gaussian_width=False)
     parameters.update(
         live_saving=live_saving, skip_every=skip_every, batch_size=4, batch_stride=4, first_frame=0, end_frame=-1,
@@ -86,29 +87,16 @@ def test_autofocus_png(tmp_path, monkeypatch, entrypoint, autofocus, skip_every,
     video_writer = Mock()
     monkeypatch.setattr(saving_media, "save_video", video_writer)
 
-    def save_bundle(**kwargs):
-        bundles.append(kwargs["output"])
-        assert not list(tmp_path.rglob("*.png"))
-        target = tmp_path / kwargs.get("custom_relative_path", "")
-        return saving.save_outputs(
-            file_reader=kwargs["file_reader"], output=kwargs["output"],
-            parameters=kwargs["parameters"], custom_path=target,
-        )
+    class RecordingOutput(main_default.DefaultOutput):
+        def __init__(self, file_reader, parameters, custom_relative_path=None):
+            super().__init__(file_reader, parameters, custom_path=tmp_path / (custom_relative_path or ""))
+            bundles.append({})
 
-    monkeypatch.setattr(main_default, "save_outputs", save_bundle)
-    # Process streams through OutputClass; preview still saves a complete bundle.
-    if entrypoint == "process":
-        class RecordingOutput(saving.OutputClass):
-            def __init__(self, file_reader, parameters):
-                super().__init__(file_reader, parameters, custom_path=tmp_path)
-                bundles.append({})
+        def write_static(self, name, value):
+            bundles[0][name] = value
+            super().write_static(name, value)
 
-            def write_static(self, name, value):
-                bundles[0][name] = value
-                super().write_static(name, value)
-
-        monkeypatch.setattr(main_default, "OutputClass", RecordingOutput)
-        monkeypatch.setattr(saving.OutputClass, "_open_video", lambda *args: Mock())
+    monkeypatch.setattr(main_default, "DefaultOutput", RecordingOutput)
     getattr(main_default, entrypoint)("input.raw", parameters)
 
     assert len(corrections) == (1 if entrypoint == "preview" else (3 if skip_every == 1 else 2))

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from holodoppler import backend
+from holodoppler.config.validation.pca_accumulation import validate
 from holodoppler.core import filtering, pipeline
 from holodoppler.core.image_utils import gaussian_flatfield
 from holodoppler.pipelines import main_default, main_pca_accumulation as pca
@@ -115,4 +116,4 @@ def test_skip_end_frame_and_explicit_fps(tmp_path, monkeypatch):
 ])
 def test_invalid_accumulation_parameters(changes):
     with pytest.raises((TypeError, ValueError)):
-        pca._validate_parameters(parameters("pca_accumulation", **changes))
+        validate(parameters("pca_accumulation", **changes))

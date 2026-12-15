@@ -23,8 +23,8 @@ def numpy_backend():
 
 def params(**changes):
     values = yaml.safe_load((Path(__file__).resolve().parents[1]
-                            / "parameters/default_parameters_default.yaml").read_text())
-    values.pop("outputs", None)  # Exercise the legacy computation and saving contract.
+                            / "parameters/defaults/default.yaml").read_text())
+    values["outputs"] = {key: ["h5"] for key in ("moment*", "band_*", "spectrum_line", "svd_*", "pc_sum_*", "averaged_spectrogram")}
     values.update(pca_compute=False, compute_gaussian_width=False)
     values.update(batch_size=4, batch_stride=4, first_frame=0, end_frame=-1,
                   sampling_freq=1000, low_freq=0, high_freq=500,
@@ -213,6 +213,7 @@ def test_finalization_matches_cpu_formulas(monkeypatch, ecc, live, lab):
                save_spectograms=True, save_averaged_spectrogram=True,
                spectrogram_resize_shape=[3, 4], spectrogram_frequency_binning=2,
                spectrogram_frequency_start=0, spectrogram_frequency_end=.5)
+    p["outputs"].update(spectrograms=["h5"], color_Doppler_image=["h5"], directional_Doppler_image=["h5"])
     frames = np.random.default_rng(6).random((4, 6, 8)).astype(np.float32)
     raw = pipeline._process_one_batch(p, frames)[0]
     # Independent CPU reference: ECC scalar maps, square them, render colors;
@@ -281,7 +282,7 @@ def test_default_config_drops_parallel_toggle_but_accepts_legacy_key():
     from holodoppler.config import validate_main_parameters
     for profile in ("default", "default_offline"):
         values = yaml.safe_load((Path(__file__).resolve().parents[1]
-                                / f"parameters/default_parameters_{profile}.yaml").read_text())
+                                / "parameters" / ("defaults" if profile == "default" else "presets") / f"{profile}.yaml").read_text())
         assert "use_parallel" not in values
     validate_main_parameters(params(use_parallel=False))
     validate_main_parameters(params(use_parallel="legacy ignored value"))

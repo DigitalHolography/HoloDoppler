@@ -15,10 +15,10 @@ from holodoppler.pipelines import main_default as pipeline
 
 
 def parameters(**updates):
-    path = Path(__file__).resolve().parents[1] / "parameters/default_parameters_default.yaml"
+    path = Path(__file__).resolve().parents[1] / "parameters/defaults/default.yaml"
     p = yaml.safe_load(path.read_text())
-    p.pop("outputs", None)  # Exercise the legacy computation and saving contract.
-    p.update(pca_compute=False, compute_gaussian_width=False)
+    p["outputs"] = {key: ["h5"] for key in ("moment*", "band_*", "spectrum_line", "svd_*", "pc_sum_*", "averaged_spectrogram")}
+    p.update(save_spectograms=False, pca_compute=False, compute_gaussian_width=False)
     p.update(backend="numpy", z=.1, pixel_pitch=[1e-6, 1e-6], sampling_freq=800,
              batch_size=11, batch_stride=11, welch_enabled=True,
              welch_batch_size=4, welch_stride=3, low_freq=0, high_freq=400,
@@ -132,8 +132,11 @@ def test_entrypoints_preserve_input_batching(monkeypatch, preview):
     monkeypatch.setattr(pipeline, "FileReader", lambda path: reader)
     monkeypatch.setattr(pipeline, "fresnel_transform", lambda xp, fft, data, *a, **k: data.astype(np.complex64))
     monkeypatch.setattr(pipeline, "svd_filter", lambda xp, linalg, data, *a, **k: data)
-    monkeypatch.setattr(pipeline, "save_outputs", lambda **kw: saved.update(kw["output"]))
-    p = parameters(first_frame=0, end_frame=-1, square=False, live_saving=False,
+    from unittest.mock import MagicMock
+    writer = MagicMock()
+    writer.return_value.__enter__.return_value.write_static.side_effect = lambda name, value: saved.update({name: value})
+    monkeypatch.setattr(pipeline, "DefaultOutput", writer)
+    p = parameters(outputs={"averaged_spectrogram": ["h5"]}, first_frame=0, end_frame=-1, square=False, live_saving=False,
                    image_registration_with_ecc=False, numpy_num_workers=0,
                    save_spectograms=False, color_Doppler_image=False,
                    directional_Doppler_image=False)
@@ -141,7 +144,7 @@ def test_entrypoints_preserve_input_batching(monkeypatch, preview):
         if preview:
             pipeline.preview("unused.raw", p)
             assert reads == [(0, 11)]
-            np.testing.assert_allclose(saved["sh_psd"], welch_power_spectrum(
+            np.testing.assert_allclose(saved["averaged_spectrogram"], welch_power_spectrum(
                 np, fft, frames[:11].astype(np.complex64), 4, 3))
         else:
             pipeline.process("unused.raw", p)
