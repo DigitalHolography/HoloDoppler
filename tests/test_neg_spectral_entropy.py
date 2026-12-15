@@ -154,7 +154,7 @@ def test_batch_exports_and_projection(tmp_path, monkeypatch, live, ecc):
     with h5py.File(next(out.target_dir.glob("h5/*.h5"))) as h5:
         np.testing.assert_allclose(h5[name], expected, rtol=1e-6)
         np.testing.assert_allclose(h5[name + "_time_projection"], np.mean(expected, axis=0), rtol=1e-6)
-    assert (out.target_dir / "png" / (name + "_time_projection.png")).exists()
+    assert (out.target_dir / "png" / f"input_HD_{name}_time_projection.png").exists()
     for writer in writers.values():
         assert writer.append_data.call_count == 2
         writer.close.assert_called_once()

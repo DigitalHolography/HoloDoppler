@@ -18,7 +18,7 @@ input_folder/
 
 └── json/
 
-    └── parameters_holodoppler.json
+    └── <recording>_HD_parameters.json
 
 HDF5 datasets:
 
@@ -1266,20 +1266,17 @@ def generate_plots(
 
     )
 
-    json_path = (
+    json_path = json_folder / f"{input_folder.name}_parameters.json"
 
-        json_folder
+    if not json_path.is_file():
 
-        / "parameters_holodoppler.json"
+        json_path = json_folder / f"{input_folder.name}_parameters_holodoppler.json"
 
-    )
+    if not json_path.is_file():
 
-    if not json_path.exists():
-
-        raise FileNotFoundError(
-
-            f"JSON file not found: {json_path}"
-
+        parameter_files = sorted(json_folder.glob("*_HD_parameters.json"))
+        json_path = parameter_files[0] if parameter_files else find_first_file(
+            json_folder, "parameters_holodoppler.json"
         )
 
     # --------------------------------------------------------

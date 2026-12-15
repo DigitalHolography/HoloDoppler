@@ -139,7 +139,7 @@ class DefaultOutput(OutputClass):
         state = self._streams.setdefault(name, {"csv": None, "media": None})
         if "csv" in formats:
             if state["csv"] is None:
-                state["csv"] = data.CsvStream(self.target_dir / "csv" / f"{name}.csv")
+                state["csv"] = data.CsvStream(self._export_path(name, "csv"))
             state["csv"].append(value)
         videos = formats & {"avi", "mp4"}
         if videos:
@@ -153,14 +153,14 @@ class DefaultOutput(OutputClass):
         if "h5" in formats:
             self._hdf5_writer.write_static(name, value)
         if "csv" in formats:
-            data.save_csv(self.target_dir / "csv" / f"{name}.csv", np.atleast_1d(value))
+            data.save_csv(self._export_path(name, "csv"), np.atleast_1d(value))
         if "png" in formats:
             value = np.atleast_2d(value)
             if name.endswith(PROJECTION):
-                media._save_average_png(self.target_dir / "png" / f"{name}.png", value,
+                media._save_average_png(self._export_path(name, "png"), value,
                                        self.parameters.get("resize_averaged_images", False))
             else:
-                media.save_image_png(self.target_dir / "png" / f"{name}.png", value)
+                media.save_image_png(self._export_path(name, "png"), value)
 
     def close(self, *, finalize=True):
         if self._closed:
@@ -170,7 +170,7 @@ class DefaultOutput(OutputClass):
                 self._scheduler.close(cancel=not finalize)
             if finalize:
                 for name, rows in self._png_rows.items():
-                    media.save_image_png(self.target_dir / "png" / f"{name}.png",
+                    media.save_image_png(self._export_path(name, "png"),
                                          np.stack(rows))
                 for name, (total, count) in self._projections.items():
                     self._write_static(name + PROJECTION, total / count)

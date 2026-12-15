@@ -575,8 +575,8 @@ def _run_release_smoke_test(
     shutil.copy2(source_parameters, parameters)
 
     commands = (
-        [executable, "preview", sample, parameters],
         [executable, "process", sample, parameters],
+        [executable, "preview", sample, parameters],
     )
     for command in commands:
         result = subprocess.run(
@@ -596,11 +596,16 @@ def _run_release_smoke_test(
             )
 
     output_dir = SMOKE_WORK_DIR / sample.stem / f"{sample.stem}_HD"
+
+    def moment_png(bundle: Path) -> Path:
+        projection = bundle / "png" / f"{output_dir.name}_moment0_time_projection.png"
+        return projection if projection.is_file() else bundle / "png" / f"{output_dir.name}_moment0.png"
+
     expected = [
-        SMOKE_WORK_DIR / "debug_outputs" / "debug_M0.png",
-        output_dir / "h5" / f"{output_dir.name}.h5",
-        output_dir / "json" / "parameters_holodoppler.json",
-        output_dir / "png" / "moment_0.png",
+        moment_png(output_dir / "preview"),
+        output_dir / "h5" / f"{output_dir.name}_output.h5",
+        output_dir / "json" / f"{output_dir.name}_parameters.json",
+        moment_png(output_dir),
     ]
     missing = [path for path in expected if not path.is_file() or path.stat().st_size == 0]
     if missing:

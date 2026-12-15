@@ -162,6 +162,8 @@ def save_videos_parallel(
     video_formats: Iterable[str] = ("avi",),
     writer: VideoWriter = "cmd",
     max_workers: int = 8,
+    *,
+    filename_prefix: str = "",
 ) -> None:
     """
     Save selected videos as AVI and/or MP4 in parallel.
@@ -202,7 +204,7 @@ def save_videos_parallel(
     ) -> tuple[Path, float]:
 
         directory = avi_dir if fmt == "avi" else mp4_dir
-        path = directory / f"{name}.{fmt}"
+        path = directory / f"{filename_prefix}{name}.{fmt}"
 
         codec = "mjpeg" if fmt == "avi" else "libx264"
 
