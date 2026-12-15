@@ -39,8 +39,10 @@ def test_list_overrides_reach_pipeline_configuration(command, equals):
     argv = [command, "README.md", "parameters/defaults/default.yaml"]
     for key, value in options.items():
         argv.extend([f"--{key}={value}"] if equals else [f"--{key}", value])
-    argv.extend(["--debug", "--svd_threshold=2", "--filter2d=false"])
-    args = parse_args(argv)
+    argv.extend(["--traceback", "--svd_threshold=2", "--filter2d=false"])
+    with pytest.warns(FutureWarning) as warnings:
+        args = parse_args(argv)
+    assert len(warnings) == 2
     original = parameters()
     result = _apply_cli_overrides(original, args)
     assert result["zero_padding"] == [10, 10]
@@ -48,20 +50,20 @@ def test_list_overrides_reach_pipeline_configuration(command, equals):
     assert result["frequency_bands"] == [[0, 200], [200, 400]]
     assert result["svd_threshold"] == 2
     assert result["filter2d"] is False
-    assert result["debug"] is True
+    assert args.traceback is True
     assert original["zero_padding"] is False
     validate_main_parameters(result)
 
 
 @pytest.mark.parametrize("value", ["[-1,10]", "[1.5,10]", "[true,10]"])
 def test_list_elements_retain_types_for_parameter_validation(value):
-    args = parse_args(["process", "README.md", f"--zero_padding={value}"])
+    args = parse_args(["process", "README.md", "--set", f"zero_padding={value}"])
     with pytest.raises((TypeError, ValueError), match="zero_padding"):
         validate_main_parameters(_apply_cli_overrides(parameters(), args))
 
 
 @pytest.mark.parametrize("command", ["process", "preview"])
 def test_list_override_with_default_config(command):
-    args = parse_args([command, "README.md", "--zero_padding=[10, 10,]"])
+    args = parse_args([command, "README.md", "--set", "zero_padding=[10, 10,]"])
     assert args.config is None
     assert args.dynamic_options == {"zero_padding": [10, 10]}

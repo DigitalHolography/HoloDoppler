@@ -322,7 +322,7 @@ def test_psd_mean_uses_all_complete_batches(monkeypatch, live, ecc, workers):
 @pytest.mark.parametrize("selection", ["numpy", "auto", "cupy"])
 def test_cli_backend_override_reaches_each_default_entrypoint(monkeypatch, mode, selection):
     monkeypatch.setattr(command, "configure_logging", lambda: None)
-    args = SimpleNamespace(tictoc=False, debug=False, backend=selection, dynamic_options={})
+    args = SimpleNamespace(pipeline=None, backend=selection, dynamic_options={})
     p = _apply_cli_overrides(parameters(outputs={}), args)
     reader = SimpleNamespace(extension=".raw", total_frames=0)
     monkeypatch.setattr(pipeline, "FileReader", lambda path: reader)

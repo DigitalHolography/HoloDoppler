@@ -64,16 +64,35 @@ Update scripts that reference the previous flat filenames. For example,
 `parameters/defaults/default.yaml`. The GUI seeds editable copies of both
 directories and keeps existing user files.
 
-### Preview
+### Preview and process
+
+Give a recording or directory to either command, or use a list file as shown below.
 
 ```bash
-holodoppler preview "D:\path\to\holo.holo" "./parameters/defaults/default.yaml"
+holodoppler preview recording.holo
+holodoppler process recording.holo -c experiment.yaml
+holodoppler process recording.holo -p fast --backend numpy --set accu=3
+holodoppler preview recording.holo --set zero_padding='[10, 10]' --traceback
 ```
 
-### Process
+Use `-c` / `--config` for YAML or JSON. The pipeline comes from `-p` / `--pipeline`,
+then the configuration's `pipeline_name`, then `default`. The chosen pipeline
+supplies defaults for omitted settings. Repeat `--set KEY=VALUE` for numbers,
+booleans, nulls, strings or bracketed lists. The last assignment wins.
+Use `--traceback` for full CLI exceptions in the terminal. The log file keeps
+tracebacks either way.
+
+Positional configuration files and direct parameter flags are deprecated.
+For example, replace `recording.holo experiment.yaml --accu=3` with
+`recording.holo -c experiment.yaml --set accu=3`.
+
+For repeated local runs, activate the environment and set a shell variable once.
+Only the helper script reads it. With no arguments the script runs a preview.
 
 ```bash
-holodoppler process "D:\path\to\holo.holo" "./parameters/defaults/default.yaml"
+export HOLO_INPUT="/data/my recording.holo"
+scripts/local-run.sh
+scripts/local-run.sh process -p fast
 ```
 
 ### Run the GUI
@@ -106,19 +125,31 @@ reference before shifts or square resizing. The gallery retains it after
 processing. Saved previews still produce their full first-batch output bundle,
 but return the registration-reference image too.
 
-### Run a Batch of Files in CLI
+### Process a directory or list
 
 ```bash
-holodoppler process --batch "path/to/files.txt" "./parameters/defaults/default.yaml"
+holodoppler process recordings/ -c experiment.yaml
+holodoppler preview --list files.txt
+holodoppler process --list files.txt -p fast
 ```
 
-Give a `.txt` file with one `.holo` or `.cine` path per line.
-You can also give a folder to process all `.holo` and `.cine` files directly
-inside it, without searching subfolders:
+`--batch` is an alias for `--list`. Both take a text file with one recording or
+directory per line. Relative paths start at the current working directory.
+For example, this list processes the calibration recording first, then each
+directory in order.
 
-```bash
-holodoppler process --batch "path/to/recordings" "./parameters/defaults/default.yaml"
+```text
+# first group
+calibration.holo
+recordings/run 1/
+recordings/run 2/
 ```
+
+Each directory contributes its immediate `.holo` and `.cine` files in filename
+order. Blank lines and comments are ignored. Missing entries and empty
+directories produce warnings. A list with no usable inputs fails. Processing
+continues after individual failures and exits with a failure status if any
+recording failed.
 
 ### Processing and saving workers in the default pipeline
 

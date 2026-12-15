@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import logging
+from copy import copy
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 import multiprocessing
 import os
@@ -82,6 +83,10 @@ class _ConsoleHandler(logging.StreamHandler):
                 None,
             )
         if self.stream is not None:
+            if getattr(record, "hide_console_traceback", False):
+                # The file handler may already have cached formatted exception text.
+                record = copy(record)
+                record.exc_info = record.exc_text = None
             super().emit(record)
 
 

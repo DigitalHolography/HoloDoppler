@@ -1,8 +1,8 @@
 # Fast pipeline
 
 ```bash
-holodoppler process recording.holo parameters/defaults/fast.yaml --accu=3
-holodoppler preview recording.holo parameters/defaults/fast.yaml --mode=pca
+holodoppler process recording.holo -p fast --set accu=3
+holodoppler preview recording.holo -p fast --set mode=pca
 ```
 
 Fast reads contiguous, nonoverlapping windows of `time_window` frames. It averages

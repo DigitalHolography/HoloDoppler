@@ -9,14 +9,14 @@ The other registered pipelines (`lsci`, `pca_accumulation`,
 ## Entry points and ownership
 
 ```bash
-holodoppler preview path/to/recording.holo parameters/defaults/default.yaml
-holodoppler process path/to/recording.holo parameters/defaults/default.yaml
+holodoppler preview path/to/recording.holo -c parameters/defaults/default.yaml
+holodoppler process path/to/recording.holo -c parameters/defaults/default.yaml
 ```
 
 To override the profile's backend for one run:
 
 ```bash
-holodoppler process path/to/recording.holo parameters/defaults/default.yaml --backend numpy
+holodoppler process path/to/recording.holo -c parameters/defaults/default.yaml --backend numpy
 ```
 
 The current profile uses these controls (excerpt, not a complete configuration):
@@ -130,8 +130,8 @@ axis may be zero. The default `false`, `null`, and `[0, 0]` disable padding.
 CLI overrides also accept bracketed lists for any parameter:
 
 ```bash
-holodoppler process path/to/recording.holo --zero_padding=[10,10]
-holodoppler preview path/to/recording.holo --zero_padding='[10, 10]'
+holodoppler process path/to/recording.holo --set zero_padding=[10,10]
+holodoppler preview path/to/recording.holo --set zero_padding='[10, 10]'
 ```
 
 Lists may be nested and may include numbers, quoted strings, booleans, `null`,

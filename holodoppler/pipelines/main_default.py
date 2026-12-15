@@ -125,7 +125,7 @@ def _reference_output_key(parameters, result):
     if getattr(result.get(key), "ndim", None) == 2:
         return key
     available = {"moment0", "moment0ff", "moment1", "moment2", "neg_spectral_entropy"}
-    if parameters.get("twin_image_removal"):
+    if parameters["twin_image_removal"]:
         available.add("moment0_twin_removed")
     available.add("cumsum")
     if parameters["frequency_bands"]:
@@ -457,7 +457,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None,
     )
     images = moments(xp, psd[indices], selected_freqs, orders)
     output_dict.update(zip(("moment0", "moment1", "moment2"), images))
-    if parameters.get("twin_image_removal") and _output_needed(parameters, "moment0_twin_removed"):
+    if parameters["twin_image_removal"] and _output_needed(parameters, "moment0_twin_removed"):
         output_dict["moment0_twin_removed"] = _correct_moment0(parameters, images[0])
     if _output_needed(parameters, "spectrum_line"):
         output_dict["spectrum_line"] = xp.mean(psd, axis=(-2, -1))

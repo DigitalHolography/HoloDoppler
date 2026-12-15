@@ -1,19 +1,13 @@
 """HoloDoppler command-line execution module."""
 
-import json
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, List, Optional, Tuple, Union
 
 from holodoppler.config import load_config
 from holodoppler.logging import configure_logging, logger
-from .parser import (
-    DEFAULT_PARAMETERS_PATH,
-    DEBUG_CONFIG_FILENAME,
-    GUI_COMMAND,
-    parse_args,
-)
 from holodoppler.pipelines import pipelines
+from .parser import GUI_COMMAND, parse_args
 
 
 PREVIEW_PREFIX = "preview_"
@@ -45,11 +39,7 @@ def _run_pipeline(
     if not isinstance(parameters, dict):
         parameters = load_config(parameters)
 
-    if "pipeline_name" not in parameters:
-        raise ValueError(
-            "Parameters should have a 'pipeline_name' field. "
-            f"Available pipeline names: {list(pipelines.keys())}"
-        )
+    parameters = {"pipeline_name": "default", **parameters}
 
     if not isinstance(parameters["pipeline_name"], str):
         raise ValueError("pipeline_name must be a string")
@@ -125,55 +115,15 @@ def process(
     )
 
 
-def _load_debug_config() -> Dict[str, str]:
-    """Load paths from .debug_paths.json."""
-    debug_paths_file = Path(DEBUG_CONFIG_FILENAME)
-
-    if not debug_paths_file.exists():
-        return {}
-
+def _recordings(batch_path: Path) -> List[Path]:
     try:
-        with debug_paths_file.open("r", encoding="utf-8") as file:
-            return json.load(file)
-    except (json.JSONDecodeError, OSError) as exc:
-        logger.warning("Could not load debug config: %s", exc)
-        return {}
-
-
-def _resolve_input_path(provided_path: Optional[Path]) -> Path:
-    """Resolve the input file path."""
-    if provided_path is not None:
-        return provided_path
-
-    holofilepath = _load_debug_config().get("HOLOFILEPATH")
-
-    if holofilepath:
-        resolved_path = Path(holofilepath).expanduser().resolve()
-        if resolved_path.is_file():
-            return resolved_path
-
-    raise SystemExit(
-        "Error: No input file provided.\n"
-        "Please either:\n"
-        "  1. Provide a file path as an argument\n"
-        f"  2. Set HOLOFILEPATH in {DEBUG_CONFIG_FILENAME}\n"
-        "  3. Use --batch to process multiple files from a list or folder"
-    )
-
-
-def _resolve_config_path(provided_path: Optional[Path]) -> Path:
-    """Resolve the configuration file path."""
-    if provided_path is not None:
-        if not provided_path.is_file():
-            raise SystemExit(f"Error: Config file does not exist: {provided_path}")
-        return provided_path
-
-    if DEFAULT_PARAMETERS_PATH.is_file():
-        return DEFAULT_PARAMETERS_PATH
-
-    raise SystemExit(
-        f"Error: No config file provided and {DEFAULT_PARAMETERS_PATH} not found."
-    )
+        return sorted(
+            (path for path in batch_path.iterdir()
+             if path.suffix.lower() in {".holo", ".cine"} and path.is_file()),
+            key=lambda path: path.name,
+        )
+    except OSError as exc:
+        raise SystemExit(f"Error reading batch folder '{batch_path}': {exc}") from exc
 
 
 def _read_batch_file(batch_file: Path) -> List[Path]:
@@ -190,6 +140,12 @@ def _read_batch_file(batch_file: Path) -> List[Path]:
 
                 path = Path(line).expanduser().resolve()
 
+                if path.is_dir():
+                    recordings = _recordings(path)
+                    if not recordings:
+                        logger.warning("No recordings in %s. Skipping.", path)
+                    paths.extend(recordings)
+                    continue
                 if not path.is_file():
                     logger.warning(
                         "Line %s in batch file '%s': File does not exist: %s. Skipping.",
@@ -216,15 +172,7 @@ def _read_batch_paths(batch_path: Path) -> List[Path]:
     if not batch_path.is_dir():
         return _read_batch_file(batch_path)
 
-    try:
-        paths = sorted(
-            (path for path in batch_path.iterdir()
-             if path.suffix.lower() in {".holo", ".cine"} and path.is_file()),
-            key=lambda path: path.name,
-        )
-    except OSError as exc:
-        raise SystemExit(f"Error reading batch folder '{batch_path}': {exc}") from exc
-
+    paths = _recordings(batch_path)
     if not paths:
         raise SystemExit(f"No .holo or .cine files found in batch folder: {batch_path}")
     return paths
@@ -234,6 +182,8 @@ def _batch_process(
     file_paths: List[Path],
     parameters: dict,
     mode: PipelineMode,
+    *,
+    traceback: bool = False,
 ) -> int:
     """Process multiple files and return a failure exit code if any fail."""
     success_count = 0
@@ -249,7 +199,8 @@ def _batch_process(
 
         except Exception as exc:
             errors.append((file_path, str(exc)))
-            logger.exception("Failed: %s", file_path.name)
+            logger.exception("Failed: %s: %s", file_path.name, exc,
+                             extra={"hide_console_traceback": not traceback})
 
     logger.info(
         "Batch processing complete (%s mode): %s total, %s successful, %s failed",
@@ -264,18 +215,12 @@ def _batch_process(
 
 def _apply_cli_overrides(parameters: dict, args) -> dict:
     """Apply standard and dynamic CLI overrides."""
-    parameters = parameters.copy()
-
-    if args.tictoc:
-        parameters["tictoc"] = True
-
-    if args.debug:
-        parameters["debug"] = True
+    parameters = {"pipeline_name": "default", **parameters, **args.dynamic_options}
+    if args.pipeline:
+        parameters["pipeline_name"] = args.pipeline
 
     if args.backend is not None:
         parameters["backend"] = args.backend
-
-    parameters.update(args.dynamic_options)
 
     return parameters
 
@@ -283,8 +228,10 @@ def _apply_cli_overrides(parameters: dict, args) -> dict:
 def main(argv: Optional[List[str]] = None) -> int:
     """CLI entry point."""
     configure_logging()
+    traceback = False
     try:
         args = parse_args(argv)
+        traceback = getattr(args, "traceback", False)
 
         if args.command == GUI_COMMAND:
             from holodoppler.ui import UI
@@ -292,28 +239,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             UI().mainloop()
             return EXIT_SUCCESS
 
-        config_path = _resolve_config_path(args.config)
-        parameters = _apply_cli_overrides(load_config(config_path), args)
+        if args.config and not args.config.is_file():
+            raise SystemExit(f"Error: Config file does not exist: {args.config}")
+        config = load_config(args.config) if args.config else {}
+        if not isinstance(config, dict):
+            raise ValueError("Configuration must be a mapping")
+        parameters = _apply_cli_overrides(config, args)
+        mode = PipelineMode(args.command)
+        if args.batch or args.filepath.is_dir():
+            paths = _read_batch_paths(args.batch or args.filepath)
+            return _batch_process(paths, parameters, mode, traceback=traceback)
 
-        if args.batch is not None:
-            logger.info("Batch mode activated. Reading files from: %s", args.batch)
-
-            mode = (
-                PipelineMode.PREVIEW
-                if args.command == "preview"
-                else PipelineMode.PROCESS
-            )
-
-            file_paths = _read_batch_paths(args.batch)
-            return _batch_process(file_paths, parameters, mode)
-
-        input_path = _resolve_input_path(args.filepath)
-
-        if args.command == "preview":
-            preview(input_path, parameters)
-        else:
-            process(input_path, parameters)
-
+        _run_pipeline(args.filepath, parameters, mode)
         return EXIT_SUCCESS
 
     except SystemExit as exc:
@@ -324,8 +261,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     except KeyboardInterrupt:
         logger.warning("Operation cancelled by user.")
         return EXIT_FAILURE
-    except Exception:
-        logger.exception("Operation failed")
+    except Exception as exc:
+        logger.exception("Operation failed: %s", exc,
+                         extra={"hide_console_traceback": not traceback})
         return EXIT_FAILURE
 
 
