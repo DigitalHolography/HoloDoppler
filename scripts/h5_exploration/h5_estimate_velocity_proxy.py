@@ -21,11 +21,11 @@ from PIL import Image
 from tqdm.auto import tqdm
 
 
-RECORDING_PATH = Path(r'Z:\261119_111kHz\261012_AUZ_111kHz_1.cine')
+RECORDING_PATH = Path(r"V:\261214_AUZ\261209_AUZ_OD_1.cine")
 MASK_PATHS = [
-    Path(r'C:\Users\Ivashka\Pictures\sampling_rate\masks\111_1_retinal_arteries.png'),
-    Path(r'C:\Users\Ivashka\Pictures\sampling_rate\masks\111_1_retinal_veins.png'),
-    Path(r'C:\Users\Ivashka\Pictures\sampling_rate\masks\111_1_choroidal_arteries.png'),
+    Path(r"V:\261214_AUZ\masks\mask_retinal_arteries.png"),
+    Path(r"V:\261214_AUZ\masks\mask_retinal_veins.png"),
+    Path(r"V:\261214_AUZ\masks\mask_choroidal_arteries.png"),
 ]
 ROI_LABELS = ['retinal_arteries', 'retinal_veins', 'choroidal_arteries']
 ROI_COLORS = ['darkred', 'darkblue', 'red']
@@ -39,9 +39,9 @@ SHOW_FIGURES = False
 SHOW_PROGRESS = True
 PLOT_ONLY = False
 UPPER_SWEEP_F1_HZ = 6000
-UPPER_SWEEP_F2_HZ = list(range(8000, 52001, 2000))
+UPPER_SWEEP_F2_HZ = list(range(8000, 52001, 5000))
 LOWER_SWEEP_F2_HZ = 52000
-LOWER_SWEEP_F1_HZ = list(range(6000, 50001, 2000))
+LOWER_SWEEP_F1_HZ = list(range(6000, 50001, 5000))
 PHASE_ROI_LABEL = 'retinal_arteries'
 PHASE_SMOOTHING_SECONDS = 0.08
 PHASE_POLYNOMIAL_ORDER = 3
