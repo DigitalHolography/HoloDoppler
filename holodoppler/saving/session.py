@@ -90,6 +90,10 @@ def get_default_output_path(
     return path.parent / base_name / f"{base_name}_HD_{new_index}"
 
 
+def _output_filename_prefix(file_path):
+    return f"{get_default_output_path(file_path).name}_"
+
+
 def calculate_fps(
     parameters: dict[str, Any] | None,
     default_fps: float = 30.0,
@@ -183,6 +187,7 @@ class OutputClass:
             self.parameters.get("saving_queue_depth"))
         self.target_dir = _prepare_output_directory(
             file_reader, self.parameters, custom_path, custom_relative_path)
+        self._filename_prefix = _output_filename_prefix(file_reader.file_path)
         self.fps = calculate_fps(self.parameters)
         self._streams = {}
         self._hdf5_writer = None
@@ -222,8 +227,11 @@ class OutputClass:
             raise ValueError("Outputs must be nonempty numerical arrays")
         return value
 
+    def _export_path(self, name, fmt):
+        return self.target_dir / fmt / f"{self._filename_prefix}{name}.{fmt}"
+
     def _open_video(self, name, fmt):
-        return media.open_video(self.target_dir, name, fmt, self.fps)
+        return media.open_video(self.target_dir, f"{self._filename_prefix}{name}", fmt, self.fps)
 
     def add(self, name: str, value: np.ndarray, t: int) -> None:
         """Append one output; a standalone call consumes one queue slot."""
@@ -286,12 +294,12 @@ class OutputClass:
         state = self._streams.setdefault(name, {"csv": None, "media": None})
         if "csv" in formats:
             if state["csv"] is None:
-                state["csv"] = data.CsvStream(self.target_dir / "csv" / f"{name}.csv")
+                state["csv"] = data.CsvStream(self._export_path(name, "csv"))
             state["csv"].append(value)
         elif "avi" in formats:
             if state["media"] is None:
                 state["media"] = media.MediaStream(
-                    self.target_dir, name, lambda fmt: self._open_video(name, fmt),
+                    self.target_dir, f"{self._filename_prefix}{name}", lambda fmt: self._open_video(name, fmt),
                     video_temporal_sigma=self.video_temporal_sigma,
                     resize_averaged_images=self.parameters.get("resize_averaged_images", False))
             state["media"].append(value)
@@ -301,10 +309,10 @@ class OutputClass:
         if self._hdf5_writer is not None and "h5" in formats:
             self._hdf5_writer.write_static(name, value)
         if "csv" in formats:
-            data.save_csv(self.target_dir / "csv" / f"{name}.csv", value)
+            data.save_csv(self._export_path(name, "csv"), value)
         else:
             for callback, args, kwargs in media.media_jobs(
-                self.target_dir, name, value, self.fps,
+                self.target_dir, name, value, self.fps, filename_prefix=self._filename_prefix,
                 video_temporal_sigma=self.video_temporal_sigma,
                 resize_averaged_images=self.parameters.get("resize_averaged_images", False)):
                 callback(*args, **kwargs)
@@ -399,6 +407,8 @@ def save_outputs(
         print(f"Saving completed in {time.time() - start_time:.1f} seconds")
         return target_dir
 
+    filename_prefix = _output_filename_prefix(file_reader.file_path)
+
     # Retain the legacy video scheduling default for callers without worker options.
     scheduler.save_videos_parallel(
         target_dir,
@@ -407,15 +417,17 @@ def save_outputs(
         video_formats=("avi","mp4"),
         writer="imageio",
         video_temporal_sigma=video_temporal_sigma,
+        filename_prefix=filename_prefix,
     )
 
     media.save_pngs(
         target_dir,
         output,
         resize_averaged_images=parameters.get("resize_averaged_images", False),
+        filename_prefix=filename_prefix,
     )
 
-    data.save_csv_outputs(target_dir, output)
+    data.save_csv_outputs(target_dir, output, filename_prefix=filename_prefix)
 
     data.save_metadata(
         target_dir,
@@ -440,13 +452,14 @@ def save_outputs(
 
 def _bundle_saving_jobs(target_dir, file_reader, output, parameters, fps, save_to_h5):
     """Independent jobs sharing read-only arrays; a single job owns HDF5."""
+    filename_prefix = _output_filename_prefix(file_reader.file_path)
     for name, value in output.items():
         if not isinstance(value, np.ndarray):
             continue
         if policy.is_csv_output(name):
-            yield data.save_csv, (target_dir / "csv" / f"{name}.csv", value), {}
+            yield data.save_csv, (target_dir / "csv" / f"{filename_prefix}{name}.csv", value), {}
             continue
-        yield from media.media_jobs(target_dir, name, value, fps,
+        yield from media.media_jobs(target_dir, name, value, fps, filename_prefix=filename_prefix,
                                     video_temporal_sigma=parameters.get("video_temporal_sigma", 0),
                                     resize_averaged_images=parameters.get("resize_averaged_images", False))
     yield data.save_metadata, (target_dir,), {"file_reader": file_reader, "parameters": parameters}

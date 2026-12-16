@@ -41,9 +41,9 @@ def test_projection_only_and_csv(tmp_path, workers):
     with h5py.File(next(out.target_dir.glob("h5/*.h5"))) as h5:
         assert "moment0" not in h5
         np.testing.assert_array_equal(h5["moment0_time_projection"], 2.)
-    assert (out.target_dir / "png/moment0_time_projection.png").exists()
-    assert not (out.target_dir / "png/moment0.png").exists()
-    np.testing.assert_array_equal(np.loadtxt(out.target_dir / "csv/registration.csv", delimiter=","),
+    assert (out.target_dir / "png/input_HD_moment0_time_projection.png").exists()
+    assert not (out.target_dir / "png/input_HD_moment0.png").exists()
+    np.testing.assert_array_equal(np.loadtxt(out.target_dir / "csv/input_HD_registration.csv", delimiter=","),
                                   [[0, 0], [1, -1], [2, -2]])
 
 
@@ -137,13 +137,13 @@ def test_vector_png_stacks_batch_rows(tmp_path, name, batches, workers):
             value[:] = row
             out.add(name, value, t)
         value[:] = -1  # The PNG must retain submitted rows, even without workers.
-        assert not (out.target_dir / "png" / f"{name}.png").exists()
-    with Image.open(out.target_dir / "png" / f"{name}.png") as image:
+        assert not (out.target_dir / "png" / f"input_HD_{name}.png").exists()
+    with Image.open(out.target_dir / "png" / f"input_HD_{name}.png") as image:
         np.testing.assert_array_equal(np.array(image), cast_png_data(expected))
     with h5py.File(next(out.target_dir.glob("h5/*.h5"))) as h5:
         np.testing.assert_array_equal(h5[name], expected)
     np.testing.assert_array_equal(
-        np.loadtxt(out.target_dir / "csv" / f"{name}.csv", delimiter=",", ndmin=2), expected)
+        np.loadtxt(out.target_dir / "csv" / f"input_HD_{name}.csv", delimiter=",", ndmin=2), expected)
 
 
 @pytest.mark.parametrize("name", ["spectrum_line", "svd_eigenvalues", "registration", "custom_diagnostic"])
@@ -152,7 +152,7 @@ def test_static_vector_png(tmp_path, name, shape):
     value = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
     with DefaultOutput(reader(tmp_path), {"outputs": {name: ["png"]}}) as out:
         out.write_static(name, value)
-    with Image.open(out.target_dir / "png" / f"{name}.png") as image:
+    with Image.open(out.target_dir / "png" / f"input_HD_{name}.png") as image:
         np.testing.assert_array_equal(np.array(image), cast_png_data(np.atleast_2d(value)))
 
 
@@ -163,7 +163,7 @@ def test_vector_png_projection_and_cancellation(tmp_path, name):
     with DefaultOutput(reader(tmp_path), p) as out:
         for t, row in enumerate(rows):
             out.add(name, row, t)
-    with Image.open(out.target_dir / "png" / f"{name}_time_projection.png") as image:
+    with Image.open(out.target_dir / "png" / f"input_HD_{name}_time_projection.png") as image:
         np.testing.assert_array_equal(np.array(image), cast_png_data(rows.mean(axis=0, keepdims=True)))
     cancelled = DefaultOutput(reader(tmp_path), p, custom_relative_path="cancelled")
     cancelled.add(name, rows[0], 0)
@@ -251,12 +251,12 @@ def test_real_default_entrypoint(tmp_path, monkeypatch, preview, live):
         assert h5["svd_dc"].shape == (count, 4, 6)
         assert h5["svd_dc_spatial"].shape == (count, 8)
         np.testing.assert_allclose(h5["svd_dc_time_projection"], h5["svd_dc"][:].mean(axis=0))
-        assert next(tmp_path.rglob("svd_dc_time_projection.png")).exists()
+        assert next(tmp_path.rglob("input_HD_svd_dc_time_projection.png")).exists()
         for name in ("svd_eigenvalues", "svd_dc_spatial"):
-            csv = next(tmp_path.rglob(f"{name}.csv"))
+            csv = next(tmp_path.rglob(f"input_HD_{name}.csv"))
             np.testing.assert_allclose(np.loadtxt(csv, delimiter=",", ndmin=2), h5[name])
         for name in ("spectrum_line", "svd_eigenvalues", "svd_dc_spatial"):
-            with Image.open(next(tmp_path.rglob(f"{name}.png"))) as image:
+            with Image.open(next(tmp_path.rglob(f"input_HD_{name}.png"))) as image:
                 np.testing.assert_array_equal(np.array(image), cast_png_data(h5[name][:]))
         assert "moment0" not in h5
         assert h5["moment0_time_projection"].shape == (4, 6)

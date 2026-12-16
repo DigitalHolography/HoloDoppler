@@ -373,6 +373,7 @@ def save_pngs(
     png_keys: Iterable[str] | None = None,
     *,
     resize_averaged_images: bool = False,
+    filename_prefix: str = "",
 ) -> None:
     """Save images and temporal-average PNGs."""
     png_dir = numerical.ensure_directory(target_dir / "png")
@@ -389,7 +390,7 @@ def save_pngs(
             continue
 
         try:
-            path = png_dir / f"{name}.png"
+            path = png_dir / f"{filename_prefix}{name}.png"
 
             if policy.is_image(data):
                 save_image_png(path, data)
@@ -690,6 +691,8 @@ def save_videos(
     video_formats: Iterable[str] = ("avi",),
     writer: VideoWriter = "cmd",
     video_temporal_sigma: float = 0,
+    *,
+    filename_prefix: str = "",
 ) -> None:
     """Save selected videos as AVI and/or MP4. Saves avi in mjpeg for now and mp4 in libx264"""
     avi_dir = numerical.ensure_directory(Path(target_dir) / "avi")
@@ -716,7 +719,7 @@ def save_videos(
 
         for fmt in sorted(formats):
             directory = avi_dir if fmt == "avi" else mp4_dir
-            path = directory / f"{name}.{fmt}"
+            path = directory / f"{filename_prefix}{name}.{fmt}"
             codec = "mjpeg" if fmt == "avi" else "libx264"
 
             start = time.time()
@@ -834,14 +837,14 @@ class MediaStream:
 
 
 def media_jobs(target_dir: Path, name: str, value: np.ndarray, fps: float, *, resize_averaged_images: bool = False,
-               video_temporal_sigma=0):
+               video_temporal_sigma=0, filename_prefix: str = ""):
     """Describe static image or complete-video exports for any execution mode."""
     formats = policy.output_formats(name, value)
     for fmt in ("avi", "mp4"):
         if fmt in formats:
-            yield save_video, (target_dir / fmt / f"{name}.{fmt}", value, fps), {
+            yield save_video, (target_dir / fmt / f"{filename_prefix}{name}.{fmt}", value, fps), {
                 "writer": "imageio", "video_temporal_sigma": video_temporal_sigma}
     if "png" in formats:
         callback = save_image_png if policy.is_image(value) else save_video_average_png
         kwargs = {} if policy.is_image(value) else {"resize_averaged_images": resize_averaged_images}
-        yield callback, (target_dir / "png" / f"{name}.png", value), kwargs
+        yield callback, (target_dir / "png" / f"{filename_prefix}{name}.png", value), kwargs

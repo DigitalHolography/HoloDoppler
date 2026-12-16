@@ -69,10 +69,10 @@ def test_all_saving_paths_share_formats(tmp_path, monkeypatch, mode, workers):
         assert handle["HD_version"][()] == f"py{get_version()}".encode()
         assert handle["git_commit"][()] == b"test"
     for name, value in (("shack_hartmann_shifts", shifts), ("shack_hartmann_autofocus_shifts", reference)):
-        np.testing.assert_equal(np.loadtxt(target / "csv" / f"{name}.csv", delimiter=",").reshape(value.shape), value)
-        assert not (target / "png" / f"{name}.png").exists()
+        np.testing.assert_equal(np.loadtxt(target / "csv" / f"input_HD_{name}.csv", delimiter=",").reshape(value.shape), value)
+        assert not (target / "png" / f"input_HD_{name}.png").exists()
     for name in ("color_Doppler_image", "directional_Doppler_image"):
-        with Image.open(target / "png" / f"{name}.png") as image:
+        with Image.open(target / "png" / f"input_HD_{name}.png") as image:
             np.testing.assert_equal(np.asarray(image), np.full((6, 8, 3), 64, dtype=np.uint8))
 
 
@@ -153,7 +153,7 @@ def test_optional_contrast_h5(tmp_path, monkeypatch, mode, selected, compression
                 if mode == "stream":
                     assert handle[name].chunks == (1, *frame.shape)
         assert handle["registration"].compression is None
-    assert (target / "png/MEAN.png").exists()
+    assert (target / "png/input_HD_MEAN.png").exists()
 
 
 @pytest.mark.parametrize("level", [-1, 10, True, 1.5, "gzip"])

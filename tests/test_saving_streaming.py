@@ -66,9 +66,9 @@ def test_append_formats_and_fixed_range(output_factory, monkeypatch):
         assert h5["shack_hartmann_autofocus_zernike_coefs"].shape == (2,)
         assert h5["git_commit"][()] == b"test"
         assert "HD_parameters" in h5 and "HD_version" in h5
-    assert (output.target_dir / "csv/registration.csv").read_text().splitlines() == [
+    assert (output.target_dir / "csv/input_HD_registration.csv").read_text().splitlines() == [
         "1.0,2.0", "3.0,4.0"]
-    with Image.open(output.target_dir / "png/moment0.png") as image:
+    with Image.open(output.target_dir / "png/input_HD_moment0.png") as image:
         np.testing.assert_equal(np.array(image), saving.cast_png_data(first + 5))
 
 
@@ -185,7 +185,7 @@ def test_real_encoder_round_trip(output_factory):
             frame = np.arange(17 * 19, dtype=np.float32).reshape(17, 19) + t
             output.add("moment0", frame, t)
     for fmt in ("avi", "mp4"):
-        with imageio.get_reader(str(output.target_dir / fmt / f"moment0.{fmt}")) as reader:
+        with imageio.get_reader(str(output.target_dir / fmt / f"input_HD_moment0.{fmt}")) as reader:
             frames = list(reader.iter_data())
         assert len(frames) == 3
         assert frames[0].shape == (18, 20, 3)

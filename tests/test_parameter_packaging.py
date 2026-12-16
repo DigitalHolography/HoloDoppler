@@ -36,19 +36,23 @@ def test_release_settings_are_separate_from_source(tmp_path, monkeypatch, frozen
     assert paths.legacy_app_settings_dir() == base / "current_version"
 
 
-def test_installer_seeds_release_settings_folder(tmp_path, monkeypatch):
+def test_installer_includes_presets_in_install_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(build_installer, "_ensure_icon", lambda: tmp_path / "icon.ico")
     monkeypatch.setattr(build_installer, "BUILD_DIR", tmp_path)
     monkeypatch.setattr(build_installer, "INSTALLER_OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(build_installer, "GENERATED_ISS_FILE", tmp_path / "installer.iss")
     script = build_installer._write_inno_script("1.6").read_text(encoding="utf-8")
-    assert '{userappdata}\\{#AppDataSlug}\\build\\{#AppVersion}\\parameters' in script
-    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert 'DestDir: "{app}"' in script
+    assert 'PrivilegesRequired=admin' in script
     source = tmp_path / "source"
     preset(source)
     monkeypatch.setattr(build_installer, "PARAMETERS_DIR", source)
-    target = preset(tmp_path / "HoloDoppler" / "build" / "1.6" / "parameters")
-    assert build_installer._verify_appdata_parameters("1.6") == [target]
+    install_dir = tmp_path / "application"
+    target = preset(install_dir / "parameters")
+    assert build_installer._verify_installed_parameters(install_dir) == [target]
+    target.unlink()
+    with pytest.raises(RuntimeError, match="expected parameter presets"):
+        build_installer._verify_installed_parameters(install_dir)
 
 
 def test_checkout_presets_do_not_depend_on_working_directory(tmp_path, monkeypatch):

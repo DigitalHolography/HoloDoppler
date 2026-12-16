@@ -259,9 +259,8 @@ def _assert_equal_bundles(first, second):
 @pytest.mark.parametrize("live", [True, False])
 def test_real_outputs_equal_synchronous_saving(tmp_path, monkeypatch, workers, live):
     monkeypatch.setattr(saving_data, "get_git_version", lambda: "test")
-    # Avoid comparing per-run parameter metadata files; HDF5 metadata is checked above.
-    monkeypatch.setattr(saving_data, "save_metadata", lambda *args, **kwargs: None)
-    reader = SimpleNamespace(file_path=tmp_path / "input.raw")
+    reader = SimpleNamespace(file_path=tmp_path / "261215_BOM0753.holo", extension=".holo",
+                             header={"width": 19}, footer={"fps": 30})
     video = np.arange(3 * 17 * 19, dtype=np.float32).reshape(3, 17, 19)
     video[1, 0, :3] = [np.nan, np.inf, -np.inf]
     registration = np.arange(6, dtype=np.float32).reshape(3, 2)
@@ -281,6 +280,15 @@ def test_real_outputs_equal_synchronous_saving(tmp_path, monkeypatch, workers, l
             saving.save_outputs(reader, {"moment0": video, "registration": registration,
                 "spectrum_line": spectrum, "shack_hartmann_autofocus_zernike_coefs": static},
                 params, custom_path=directory, num_saving_workers=count, saving_queue_depth=2)
+        for fmt in ("json", "yaml"):
+            assert {path.name for path in (directory / fmt).iterdir()} == {
+                f"261215_BOM0753_{name}.{fmt}"
+                for name in ("HD_parameters", "HV_header", "HV_footer")
+            }
+        for fmt in ("avi", "mp4", "png"):
+            assert (directory / fmt / f"261215_BOM0753_HD_moment0.{fmt}").is_file()
+        assert (directory / "csv/261215_BOM0753_HD_registration.csv").is_file()
+        assert not list(directory.glob("*.txt"))
         target.append(directory)
     _assert_equal_bundles(*target)
 

@@ -186,7 +186,7 @@ def test_videos_and_mean_projection(tmp_path, monkeypatch, name):
     assert all(writer.append_data.call_count == 2 for _, writer in writers)
     with h5py.File(next(out.target_dir.glob("h5/*.h5"))) as h5:
         np.testing.assert_array_equal(h5[name + "_time_projection"], 2)
-    assert (out.target_dir / "png" / (name + "_time_projection.png")).exists()
+    assert (out.target_dir / "png" / f"input_HD_{name}_time_projection.png").exists()
 
 
 @pytest.mark.parametrize("preset", ["default", "default_offline"])

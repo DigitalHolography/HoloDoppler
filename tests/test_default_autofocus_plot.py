@@ -82,7 +82,6 @@ def test_autofocus_png(tmp_path, monkeypatch, entrypoint, autofocus, skip_every,
     monkeypatch.setattr(main_default, "_process_one_batch", process_batch)
     bundles = []
     monkeypatch.setattr(saving_data, "save_metadata", lambda *args, **kwargs: None)
-    monkeypatch.setattr(saving_data, "save_version_files", lambda *args: None)
     monkeypatch.setattr(saving_data, "get_git_version", lambda: "test")
     video_writer = Mock()
     monkeypatch.setattr(saving_media, "save_video", video_writer)
@@ -102,7 +101,8 @@ def test_autofocus_png(tmp_path, monkeypatch, entrypoint, autofocus, skip_every,
     assert len(corrections) == (1 if entrypoint == "preview" else (3 if skip_every == 1 else 2))
     assert all(call.kwargs["skip_every"] == skip_every for call in reader.read_frames.call_args_list)
     plot_key = "shack_hartmann_autofocus_wavefront_color_image"
-    pngs = list(tmp_path.rglob(f"{plot_key}.png"))
+    plot_filename = f"input_HD_{plot_key}.png"
+    pngs = list(tmp_path.rglob(plot_filename))
     assert all(plot_key not in str(call.args[0]) for call in video_writer.call_args_list)
     if autofocus:
         render.assert_called_once()
@@ -121,7 +121,7 @@ def test_autofocus_png(tmp_path, monkeypatch, entrypoint, autofocus, skip_every,
         with h5py.File(next(tmp_path.rglob("*.h5"))) as h5:
             np.testing.assert_equal(h5["shack_hartmann_autofocus_shifts"][:], pair_shifts)
         assert len(pngs) == 1
-        assert pngs[0].name == "shack_hartmann_autofocus_wavefront_color_image.png"
+        assert pngs[0].name == plot_filename
         assert ("preview" in pngs[0].relative_to(tmp_path).parts) == (entrypoint == "preview")
         with Image.open(pngs[0]) as image:
             assert image.mode == "RGB"

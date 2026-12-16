@@ -160,7 +160,7 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
         assert not any(key.startswith("moment1ff") for key in arrays)
         for key, value in arrays.items():
             assert value.shape == (2, 10, 10)
-            with Image.open(path.parent.parent / "png" / f"{key}_time_projection.png") as image:
+            with Image.open(path.parent.parent / "png" / f"input_HD_{key}_time_projection.png") as image:
                 assert image.size == (20, 20)
         snapshots.append(arrays)
     for key in snapshots[0]:
@@ -175,8 +175,8 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
     assert len(captured) == 8
     assert not any(key.startswith("moment1ff") for key in captured)
     assert captured["moment0ff_range_0_0_250"][0].shape == (10, 10)
-    assert not list(path.parent.parent.rglob("moment1ff*"))
-    with Image.open(path.parent.parent / "png/moment0ff_range_0_0_250_time_projection.png") as image:
+    assert not list(path.parent.parent.rglob("input_HD_moment1ff*"))
+    with Image.open(path.parent.parent / "png/input_HD_moment0ff_range_0_0_250_time_projection.png") as image:
         assert image.size == (20, 20)  # Preview projection uses the same resizing rule.
 
 
@@ -210,9 +210,9 @@ def test_average_resize_all_saving_modes(tmp_path, monkeypatch, mode, workers, e
         expected = media.prepare_png_image(saving.average_video(value))
         if enabled:
             expected = expected.resize((20, 12), Image.Resampling.BICUBIC)
-        with Image.open(target / "png" / f"{key}.png") as image:
+        with Image.open(target / "png" / f"input_HD_{key}.png") as image:
             np.testing.assert_array_equal(np.asarray(image), np.asarray(expected))
-    with Image.open(target / "png/diagnostic.png") as image:
+    with Image.open(target / "png/input_HD_diagnostic.png") as image:
         assert image.size == (10, 6)
     with h5py.File(next(target.rglob("*.h5"))) as handle:
         assert "moment0_range_0_0_250" not in handle

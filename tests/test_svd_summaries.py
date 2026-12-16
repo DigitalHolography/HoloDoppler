@@ -240,7 +240,7 @@ def test_numerical_vector_exports(tmp_path, explicit, streaming, name):
             output.write_static(name, values)
     with h5py.File(next(output.target_dir.glob("h5/*.h5"))) as h5:
         np.testing.assert_array_equal(h5[name], values)
-    np.testing.assert_array_equal(np.loadtxt(output.target_dir / "csv" / f"{name}.csv", delimiter=","), values)
+    np.testing.assert_array_equal(np.loadtxt(output.target_dir / "csv" / f"input_HD_{name}.csv", delimiter=","), values)
 
 
 @pytest.mark.parametrize("nt", [7, 8])
