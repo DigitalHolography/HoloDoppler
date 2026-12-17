@@ -26,6 +26,7 @@ from holodoppler.core.moments import moments, gaussian_width, neg_spectral_entro
 from holodoppler.core.plots import plot_phase_with_slopes_rgb
 from holodoppler.core.processing import run_batches
 from holodoppler.core.progress import check_cancelled
+from holodoppler.core.phase_evm import phase_evm
 from holodoppler.core.propagation import (
     scalable_angular_spectrum_transform,
     angular_spectrum_transform,
@@ -52,10 +53,12 @@ from holodoppler.core.zernike import (
 )
 from holodoppler.file_reader import FileReader
 from holodoppler.saving.default_output import needed as _output_needed
+from holodoppler.saving.default_output import selected_formats
 from holodoppler.logging import logger
 from holodoppler.saving import (
     DefaultOutput,
     save_outputs,
+    calculate_fps,
 )
 
 
@@ -1122,6 +1125,9 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
                 or parameters["image_registration_with_ecc"])
     output = {}
 
+    evm_requested = bool(selected_formats(parameters, "moment0ff_evm") & {"avi", "mp4"})
+    evm_frames = {}
+
     registration_ref = None
     explicit_reference = parameters["image_registration"] and (
         parameters["registration_ref_first_frame"] != first_frame
@@ -1175,13 +1181,17 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
     def consume_result(index, result):
         if not ecc_enabled:
             result = {key: value for key, value in result.items()
-                      if key == "sh_psd" or _output_needed(parameters, key)}
+                      if key == "sh_psd" or _output_needed(parameters, key)
+                      or (evm_requested and key == "moment0ff")}
         if buffered:
             _append_numpy_results(output, result, parameters, index, len(batch_indices))
             return
         # Add a temporary batch axis for the shared NumPy collector.
         current = {}
         _append_numpy_results(current, result, parameters, 0, 1)
+        if evm_requested:
+            _store_batch_result(evm_frames, "moment0ff", current["moment0ff"][0],
+                                index, len(batch_indices))
         to_save = {}
         for key, value in current.items():
             if key == "averaged_spectrogram":
@@ -1268,6 +1278,18 @@ def _process_to_output(file_reader, parameters, batch_indices, destination,
     backend.clear_gpu_memory()
 
     check_cancelled(progress_callback)
+    if evm_requested:
+        logger.info("Running phase EVM on completed moment0ff sequence")
+        source = output["moment0ff"] if buffered else evm_frames["moment0ff"]
+        enhanced = phase_evm(source, fps=calculate_fps(parameters),
+                             progress_callback=progress_callback)
+        if buffered:
+            output["moment0ff_evm"] = enhanced
+        else:
+            for index, frame in enumerate(enhanced):
+                check_cancelled(progress_callback)
+                destination.add_batch({"moment0ff_evm": frame}, index)
+
     if destination is None:
         output.update(autofocus_diagnostics)
         save_outputs(file_reader=file_reader, output=output, parameters=parameters,

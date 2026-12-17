@@ -342,6 +342,7 @@ and display-only preview. This also changes the image used to estimate shifts.
 | --- | --- |
 | `moment0`, `moment1`, `moment2` | Canonical names throughout processing; one `(H,W)` map per batch |
 | `moment0ff` | Gaussian flat-field-normalized `moment0` |
+| `moment0ff_evm` | Optional final phase motion magnification of the completed `moment0ff` sequence |
 | `spectrum_line` | Spatial mean of the full PSD; `(N,)` per batch |
 | `band_k_low_high` | Mean PSD over the selected symmetric band; NaN if empty |
 | `moment0_range_*`, `moment1_range_*`, `moment0ff_range_*` | Optional additional range moments and normalized power |
@@ -706,6 +707,15 @@ outputs:
   spectrograms: [h5]
   averaged_spectrogram: [h5]
 ```
+
+Enable `moment0ff_evm: [avi, mp4]` under `outputs` to run the phase EVM
+algorithm from `scripts/phase_evm.py` after all batches, ECC registration, and
+spatial resizing. It uses gain 5 and a 0.5-3 Hz band at the video's `output_fps`
+(30 by default; must exceed 6). Only the source `moment0ff` sequence is retained
+for this step during live saving; it need not be exported separately. Fourier
+workspaces use temporary disk files. A single-frame sequence is unchanged.
+The canonical default enables this output; the other presets disable it.
+Saved previews do not run temporal EVM.
 
 To save M0+ and M0− as separate grayscale videos, add these entries to `outputs`:
 

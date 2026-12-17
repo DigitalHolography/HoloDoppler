@@ -168,7 +168,12 @@ outputs:
   neg_spectral_entropy_time_projection: [png] # Enable with [png].
   # moment*_range_* additionally require matching moments_frequency_ranges entries.
   "moment*": [h5, avi, mp4]
-  "moment*_time_projection": [h5, png]
+  "moment*_time_projection": [png]
+
+  # Optional final phase motion magnification (gain 5, 0.5-3 Hz at output_fps).
+  # Buffers moment0ff even with live saving.
+  moment0ff_evm: [avi, mp4]
+  moment0ff_evm_time_projection: [h5, png]
   # Gaussian spectral width before main SVD and main frequency filtering; uses its own filter settings.
   gaussian_width: [avi, mp4]
   gaussian_width_time_projection: [png]

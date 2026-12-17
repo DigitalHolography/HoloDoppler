@@ -156,6 +156,9 @@ outputs:
   # moment*_range_* additionally require matching moments_frequency_ranges entries.
   "moment*": [h5, avi, mp4]
   "moment*_time_projection": [h5, png]
+  # Optional final phase motion magnification; enable with [avi, mp4].
+  moment0ff_evm: []
+  moment0ff_evm_time_projection: []
   # Gaussian spectral width before main SVD and main frequency filtering; uses its own filter settings.
   # gaussian_width: [avi, mp4]
   # gaussian_width_time_projection: [png]

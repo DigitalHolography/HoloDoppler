@@ -121,7 +121,7 @@ MASK_PATHS_BY_RECORDING = {
     ]
 }
 ROI_TAGS = ['retinal_arteries', 'retinal_veins', 'choroidal_arteries']
-FREQUENCY_BANDS_HZ = [[6000, 11000], [6000, 18500], [6000, 37000], [6000, 51000]]
+FREQUENCY_BANDS_HZ = [[1000, 3000], [3000, 6000], [6000, 18300], [18300, 51000], [58000, 75000]]
 MOMENT_MODE = 'moment0'
 SPECTRUM_SCALE = 'loglog'
 INPAINT_RADIUS = 3.0
