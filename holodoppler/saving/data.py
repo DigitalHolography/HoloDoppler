@@ -255,6 +255,15 @@ def get_git_version() -> str:
         return "Not Available"
 
 
+def save_version_files(target_dir: Path) -> None:
+    """Save version.txt and git_version.txt in the txt output directory."""
+    txt_dir = Path(target_dir) / "txt"
+    version = f"py{get_version()}"
+    git_commit = get_git_version()
+    save_txt(txt_dir / "version.txt", f"{version}\n")
+    save_txt(txt_dir / "git_version.txt", f"Git commit: {git_commit}\nVersion: {version}\n")
+
+
 def save_metadata(
     target_dir: Path,
     file_reader: Any = None,
@@ -295,6 +304,8 @@ def save_metadata(
                 if is_dataclass(header):
                     header = asdict(header)
                 write_metadata("HD_cine_metadata", header, without_stem="cine_metadata")
+
+    save_version_files(target_dir)
 
 
 def save_csv_outputs(

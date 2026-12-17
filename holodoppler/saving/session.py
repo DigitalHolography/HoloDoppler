@@ -16,23 +16,16 @@ from . import data, media, policy, scheduler
 from .filesystem import check_output_access
 
 
+_OUTPUT_SUBDIRECTORIES = ("png", "avi", "mp4", "json", "csv", "yaml", "h5", "txt")
+
+
 def create_directories(
     target_dir: Path,
 ) -> None:
     """Create the output directory structure."""
     target_dir = Path(target_dir)
 
-    subdirectories = [
-        "png",
-        "avi",
-        "mp4",
-        "json",
-        "csv",
-        "yaml",
-        "h5"
-    ]
-
-    for directory in subdirectories:
+    for directory in _OUTPUT_SUBDIRECTORIES:
         data.ensure_directory(target_dir / directory)
 
 
@@ -147,8 +140,7 @@ def _prepare_output_directory(file_reader, parameters, custom_path, custom_relat
             else:
                 target.unlink()
     create_directories(target)
-    for directory in [target, *(target / name for name in
-                      ("avi", "mp4", "h5", "png", "csv", "json", "yaml"))]:
+    for directory in [target, *(target / name for name in _OUTPUT_SUBDIRECTORIES)]:
         with tempfile.TemporaryFile(dir=directory) as probe:
             probe.write(b"HoloDoppler")
             probe.flush()

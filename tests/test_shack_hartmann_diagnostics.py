@@ -110,7 +110,7 @@ def test_diagnostic_h5(tmp_path, monkeypatch, streaming, name):
     assert not list(tmp_path.rglob("*.png"))
     assert not list(tmp_path.rglob("*.mp4"))
     if streaming and name.endswith("shack_hartmann_shifts"):
-        csv_path = next(tmp_path.rglob("input_HD_" + name + ".csv"))
+        csv_path = tmp_path / "csv" / f"input_HD_{name}.csv"
         np.testing.assert_equal(np.loadtxt(csv_path, delimiter=",").reshape(values.shape), values)
 
 
@@ -160,9 +160,10 @@ def test_multidimensional_shift_csv(tmp_path, shape):
 
 
 def test_shift_bundle_csv_job(tmp_path):
+    reader = SimpleNamespace(file_path=tmp_path / "input.raw")
     values = np.full((2, 3, 2, 3, 2), np.nan, dtype=np.float32)
     jobs = list(saving._bundle_saving_jobs(
-        tmp_path, SimpleNamespace(file_path=tmp_path / "input.raw"),
-        {"shack_hartmann_autofocus_shifts": values}, {}, 1, False))
+        tmp_path, reader, {"shack_hartmann_autofocus_shifts": values}, {}, 1, False))
     assert jobs[0][0] is saving.save_csv
+    assert jobs[0][1][0] == tmp_path / "csv/input_HD_shack_hartmann_autofocus_shifts.csv"
     assert all(job[0] not in (saving.save_png, saving.save_video) for job in jobs)
