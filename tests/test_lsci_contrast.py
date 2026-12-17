@@ -2,7 +2,13 @@ import numpy as np
 import pytest
 from scipy.ndimage import uniform_filter
 from holodoppler import backend
-from holodoppler.pipelines.main_lsci import _contrast, _validate
+from holodoppler.pipelines.main_lsci import _contrast
+from holodoppler.config.validation.lsci import validate
+from holodoppler.config.defaults import load_pipeline_defaults
+
+def _validate(p):
+    p.update(load_pipeline_defaults("lsci") | p)
+    validate(p)
 
 @pytest.mark.parametrize("time", [1, 3])
 @pytest.mark.parametrize("mode", ["reflect", "constant", "nearest", "mirror", "wrap"])

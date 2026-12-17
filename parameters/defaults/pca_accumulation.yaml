@@ -1,0 +1,58 @@
+pipeline_name: "pca_accumulation"
+
+# backend management
+backend: "auto" # auto, numpy (CPU), or cupy (GPU; falls back to CPU if unavailable)
+numpy_num_workers: 16 # Nonnegative CPU worker count. 0 or 1 runs sequentially.
+cupy_async: true # GPU pipeline: overlap reading, uploads, computation, and downloads. (cupy)
+cupy_prefetch_depth: 4 # Maximum admitted batches; >= 1. Larger values use more RAM/VRAM. (cupy)
+svd_block_size_mib: null # 8 # Target MiB per SVD pixel-block work array (main filtering and sequential SH); null processes all pixels at once.
+registration_block_size_mib: null # 8 # Target MiB per complex FFT work array for shifting stacks; at least one spatial plane. null transforms the full stack at once.
+shack_hartmann_sub_aps_process: "parallel" # "sequential": lower RAM/VRAM; "parallel": batched SVD/FFTs, potentially faster but uses more RAM/VRAM.
+
+# saving management
+h5_datasets: [] # Optional H5 contrast outputs: [MEAN, RATIO, STD]. These are produced by LSCI.
+live_saving: true # false saves all outputs after processing; ECC still buffers when true.
+h5compression: null # HDF5 gzip level: 0 disables compression; 1-9 compress numerical outputs.
+overwrite_option: "erase" # overwrite, erase or archive_old.
+num_saving_workers: 2 # Nonnegative worker count. 0 saves synchronously.
+saving_queue_depth: null # Outstanding batches/jobs, including active writes; null = twice the worker count.
+
+# Core parameters
+batch_size: 32 # Positive number of selected frames per batch.
+first_frame: 0 # Zero-based first source frame, >= 0.
+batch_stride: 1024 # Positive step between batch starts in source frames.
+end_frame: -1 # Exclusive source frame limit. -1 or 0 reads through the last frame.
+accumulation: 32 # Positive number of packets per accumulated image.
+
+# Propagation parameters
+spatial_propagation: "Fresnel" # Options: "Fresnel" or "AngularSpectrum"
+z: "use_holovibes" # Propagation distance in meters
+wavelength: 852.0e-9 # Positive wavelength in meters after metadata resolution.
+pixel_pitch: "use_holovibes" # Two positive pixel pitches [y, x] in meters after metadata resolution.
+Fresnel_use_ouput_kernel: false # Fresnel specific. Use output kernel for Fresnel transform
+
+# Filtering 2D frequencies
+filter2d: false
+filter2d_low: 0.03 # Finite nonnegative cutoff when filter2d is enabled.
+
+# PCA projection
+pca_range: [0, 16] # Integer bounds with 0 <= start < end <= batch_size.
+
+# Image registration Live
+registration_flatfield_gw: 35.0 # Nonnegative Gaussian width for flatfield normalization.
+image_registration: true
+registration_ref_first_frame: 0 # Zero-based first frame for registration or autofocus, >= 0.
+registration_radius: 0.8 # Nonnegative mask radius. 0 disables the mask.
+registration_sub_pixel: true
+
+# Advanced Image registration
+image_registration_with_ecc: false # uses the first computed frame as reference
+registration_ecc_radius: 0.8 # Nonnegative ECC mask radius.
+registration_ecc_min_threshold: 0.7 # Minimum ECC correlation in [-1, 1].
+
+# Image resizing
+square: true
+resize_averaged_images: false # Double temporal-average PNG width and height only.
+
+skip_every: null
+sampling_freq: null # Positive sampling rate in Hz after metadata resolution.

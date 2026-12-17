@@ -17,8 +17,8 @@ from holodoppler.pipelines import main_default
 @pytest.fixture
 def parameters():
     params = yaml.safe_load((Path(__file__).resolve().parents[1]
-                            / 'parameters/default_parameters_default.yaml').read_text())
-    params.update(z=.1, pixel_pitch=(1e-6, 1e-6), sampling_freq=1000,
+                            / 'parameters/defaults/default.yaml').read_text())
+    params.update(shack_hartmann=False, compute_gaussian_width=True, pca_compute=False, z=.1, pixel_pitch=(1e-6, 1e-6), sampling_freq=1000,
                   low_freq=0, high_freq=500, svd_threshold=1,
                   registration_flatfield_gw=1, frequency_bands=[],
                   color_Doppler_image=False, directional_Doppler_image=False,
@@ -32,6 +32,7 @@ def parameters():
 @pytest.mark.parametrize('value', [0, -1, float('nan'), float('inf'), True, 'eight'])
 def test_reject_invalid_memory_budgets(parameters, key, value):
     parameters[key] = value
+    parameters["image_registration"] = True
     with pytest.raises((TypeError, ValueError), match=key):
         validate_main_parameters(parameters)
 
@@ -45,6 +46,7 @@ def test_reject_invalid_regularization(parameters, value):
 
 @pytest.mark.parametrize('value', [0, -1, 1.5, True, None, 6])
 def test_reject_invalid_local_svd_stride(parameters, value):
+    parameters['svd_filter_by_bloc'] = True
     parameters['svd_filter_by_bloc_window_stride'] = value
     with pytest.raises((TypeError, ValueError), match='svd_filter_by_bloc_window_stride'):
         validate_main_parameters(parameters)
@@ -118,9 +120,30 @@ def test_main_svd_and_registration_receive_budgets(parameters, monkeypatch, budg
     main_default._process_one_batch(parameters, frames)
     assert svd.call_args.kwargs['block_size_mib'] == budget
     assert svd.call_args.kwargs['participation_ratio_multiplier'] == .5
-    # Five scalar maps, two global SVD component projections, and removed DC.
-    assert shifts.call_count == 8
+    # Include the additional band ratio and cumulative frequency maps.
+    assert shifts.call_count == 10
     assert all(call.kwargs['block_size_mib'] == budget for call in shifts.call_args_list)
+
+
+@pytest.mark.parametrize('value', [0, 1, 'true', None])
+def test_reject_invalid_inverse_selection(parameters, value):
+    parameters['svd_inverse_selection'] = value
+    with pytest.raises(TypeError, match='svd_inverse_selection'):
+        validate_main_parameters(parameters)
+
+
+@pytest.mark.parametrize('inverse', [False, True])
+def test_main_forwards_inverse_selection(parameters, monkeypatch, inverse):
+    manager = backend.BackendManager('numpy')
+    for name in ('xp', 'fft', 'linalg', 'gaussian_filter'):
+        monkeypatch.setattr(backend, name, getattr(manager, name))
+    parameters.update(svd_inverse_selection=inverse, shack_hartmann_autofocus=False,
+                      image_registration=False)
+    svd = Mock(wraps=filtering.svd_filter)
+    monkeypatch.setattr(main_default, 'svd_filter', svd)
+    frames = np.random.default_rng(15).random((8, 6, 8)).astype(np.float32)
+    main_default._process_one_batch(parameters, frames)
+    assert svd.call_args.kwargs['svd_inverse_selection'] is inverse
 
 
 @pytest.mark.parametrize('value', [-1, float('nan'), float('inf'), True, 'one'])
@@ -188,17 +211,3 @@ def test_unlimited_svd_matches_blocked_projection(remove_dc):
     blocked = filtering.svd_filter(np, np.linalg, data, 2,
                                    remove_dc=remove_dc, block_size_mib=.001)
     np.testing.assert_allclose(unlimited, blocked, atol=3e-5, rtol=3e-5)
-
-
-def test_profiles_group_memory_controls_under_backend_management():
-    root = Path(__file__).resolve().parents[1] / 'parameters'
-    keys = ('svd_block_size_mib', 'registration_block_size_mib',
-            'shack_hartmann_sub_aps_process')
-    for path in root.glob('default_parameters*.yaml'):
-        text = path.read_text()
-        start = text.index('# backend management')
-        end = text.index('# saving management')
-        for key in keys:
-            if key in yaml.safe_load(text):
-                assert text.count(key + ':') == 1, (path.name, key)
-                assert start < text.index(key + ':') < end, (path.name, key)

@@ -8,6 +8,7 @@ from PIL import Image
 import pytest
 
 from holodoppler import saving
+from test_default_pipeline_contract import parameters
 from holodoppler.saving import data as saving_data
 from holodoppler.saving import media as saving_media
 from holodoppler.saving import session as saving_session
@@ -224,7 +225,7 @@ def test_pipeline_streaming_and_ecc_order(tmp_path, monkeypatch, ecc, gpu):
     monkeypatch.setattr(main_default, "run_batches", batches)
     monkeypatch.setattr(main_default, "register_with_ecc", lambda *args, **kw: np.zeros((2, 2, 3)))
     monkeypatch.setattr(main_default, "apply_ecc_registration", lambda value, *args, **kw: value + 10)
-    main_default._process_to_output(None, dict(batch_size=4, first_frame=0,
+    main_default._process_to_output(None, parameters(batch_size=4, first_frame=0,
         image_registration=False, image_registration_with_ecc=ecc,
         save_averaged_spectrogram=True),
         [0, 4], destination, None)
@@ -248,18 +249,18 @@ def test_default_process_h5_with_square_and_spectrograms(tmp_path, monkeypatch, 
     # Run actual batch processing and HDF5 saving; video encoding has its own round trip.
     monkeypatch.setattr(saving.OutputClass, "_open_video", lambda *args: Mock())
     monkeypatch.setattr(saving_media, "save_video", lambda *args, **kwargs: None)
-    streaming_output = Mock(wraps=saving.OutputClass)
+    streaming_output = Mock(wraps=main_default.DefaultOutput)
     bundle_output = Mock(wraps=saving.save_outputs)
-    monkeypatch.setattr(main_default, "OutputClass", streaming_output)
+    monkeypatch.setattr(main_default, "DefaultOutput", streaming_output)
     monkeypatch.setattr(main_default, "save_outputs", bundle_output)
     frames = np.random.default_rng(11).random((16, 12, 18)).astype(np.float32)
     reader = SimpleNamespace(file_path=tmp_path / "input.raw", extension=".raw",
         total_frames=16, read_frames=lambda first_frame, batch_size, skip_every=None:
         frames[first_frame:first_frame + batch_size * (skip_every or 1):skip_every or 1].copy())
-    monkeypatch.setattr(main_default, "get_reader", lambda path: reader)
+    monkeypatch.setattr(main_default, "FileReader", lambda path: reader)
     params = yaml.safe_load((Path(__file__).resolve().parents[1] /
-        "parameters/default_parameters_default.yaml").read_text())
-    params.pop("outputs", None)  # Exercise the legacy YAML saving contract.
+        "parameters/defaults/default.yaml").read_text())
+    params["outputs"] = {key: ["h5"] for key in ("moment0", "registration", "spectrograms", "averaged_spectrogram")}
     params.update(pca_compute=False, compute_gaussian_width=False, save_spectograms=True, save_averaged_spectrogram=True)
     params.update(backend="numpy", batch_size=8, batch_stride=8, first_frame=0,
         end_frame=-1, numpy_num_workers=1, shack_hartmann_autofocus=False,
@@ -278,10 +279,9 @@ def test_default_process_h5_with_square_and_spectrograms(tmp_path, monkeypatch, 
                         np.repeat(np.eye(2, 3)[None], 2, axis=0))
     monkeypatch.setattr(main_default, "apply_ecc_registration", lambda value, *args, **kwargs: value)
     main_default.process(reader.file_path, params)
-    assert streaming_output.call_count == (0 if live_saving is False else 1)
-    assert bundle_output.call_count == (1 if live_saving is False else 0)
-    if live_saving is False:
-        assert bundle_output.call_args.kwargs["num_saving_workers"] == workers
+    streaming_output.assert_called_once()
+    bundle_output.assert_not_called()
+    assert streaming_output.call_args.args[1]["num_saving_workers"] == workers
     target = saving.get_default_output_path(reader.file_path)
     with h5py.File(target / "h5" / f"{target.name}_output.h5") as h5:
         assert h5["moment0"].shape == (2, 18, 18)
@@ -307,7 +307,7 @@ def test_nonlive_saving_happens_after_all_batches(monkeypatch):
             save.assert_not_called()
 
     monkeypatch.setattr(main_default, "run_batches", batches)
-    main_default._process_to_output(None, dict(batch_size=4, first_frame=0,
+    main_default._process_to_output(None, parameters(batch_size=4, first_frame=0,
         live_saving=False, image_registration=False), [0, 4], None, None)
     save.assert_called_once()
     np.testing.assert_equal(save.call_args.kwargs["output"]["moment0"],

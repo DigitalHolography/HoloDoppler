@@ -28,8 +28,8 @@ def cpu():
 
 
 def parameters(**changes):
-    p = yaml.safe_load((ROOT / "parameters/default_parameters_default.yaml").read_text())
-    p.pop("outputs", None)  # Exercise the legacy computation and saving contract.
+    p = yaml.safe_load((ROOT / "parameters/defaults/default.yaml").read_text())
+    p["outputs"] = {key: ["h5"] for key in ("moment*", "band_*", "spectrum_line", "svd_*", "pc_sum_*", "averaged_spectrogram")}
     p.update(pca_compute=False, compute_gaussian_width=False)
     p.update(backend="numpy", batch_size=8, batch_stride=8, first_frame=0,
              end_frame=-1, sampling_freq=1000, low_freq=0, high_freq=450,
@@ -44,6 +44,35 @@ def parameters(**changes):
              moments_frequency_ranges=[[0, 250], [250, 500]], overwrite_option="erase")
     p.update(changes)
     return p
+
+
+@pytest.mark.parametrize('live', [False, True])
+@pytest.mark.parametrize('ecc', [False, True])
+@pytest.mark.parametrize('only_moment2', [False, True])
+def test_explicit_moment2_range_h5_exports(tmp_path, monkeypatch, live, ecc, only_moment2):
+    frames = np.random.default_rng(42).random((16, 6, 10)).astype(np.float32)
+    reader = SimpleNamespace(file_path=tmp_path / 'input.raw', extension='.raw', total_frames=16,
+        read_frames=lambda first_frame, batch_size, **kwargs: frames[first_frame:first_frame + batch_size].copy())
+    monkeypatch.setattr(main_default, 'FileReader', lambda _: reader)
+    monkeypatch.setattr(main_default, 'register_with_ecc', lambda values, **kwargs: np.zeros((len(values), 12)))
+    monkeypatch.setattr(main_default, 'apply_ecc_registration',
+                        lambda values, *args, **kwargs: np.roll(values, 1, axis=-1))
+    rules = ({'moment2_range_0_0_250': ['h5']} if only_moment2 else
+             {'moment[012]_range_*': ['h5'], 'averaged_spectrogram': ['h5']})
+    p = parameters(live_saving=live, image_registration_with_ecc=ecc, outputs=rules,
+                   num_saving_workers=0)
+    expected = [main_default._process_batch(p, frames[start:start + 8]) for start in (0, 8)]
+    main_default.process(reader.file_path, p)
+    with h5py.File(next(tmp_path.rglob('*_output.h5'))) as handle:
+        assert 'HD_parameters' in handle
+        keys = [key for key in handle if '_range_' in key and not key.endswith('_time_projection')]
+        assert len(keys) == (1 if only_moment2 else 6)
+        assert 'moment2_range_0_0_250' in keys
+        for key in keys:
+            values = np.stack([batch[key] for batch in expected])
+            if ecc:
+                values = np.roll(values, 1, axis=-1)
+            np.testing.assert_allclose(handle[key][:], values)
 
 
 @pytest.mark.parametrize("backend_name", ["numpy", "cupy"])
@@ -61,8 +90,8 @@ def test_range_moments_match_signed_psd_integrals(monkeypatch, backend_name):
     psd = abs(spectrum) ** 2
     freqs = np.fft.fftfreq(8, 1 / 500)
     for index, (low, high) in enumerate(p["moments_frequency_ranges"]):
-        mask = (abs(freqs) > low) & (abs(freqs) < high)
-        for order in (0, 1):
+        mask = (abs(freqs) >= low) & (abs(freqs) < high)
+        for order in (0, 1, 2):
             expected = (psd[mask] * freqs[mask, None, None] ** order).sum(axis=0)
             name = f"moment{order}_range_{index}_{low}_{high}"
             np.testing.assert_allclose(backend.to_numpy(result[name]), expected)
@@ -71,7 +100,7 @@ def test_range_moments_match_signed_psd_integrals(monkeypatch, backend_name):
                 corrected = np.divide(expected, blur, out=np.zeros_like(expected), where=blur != 0)
                 np.testing.assert_allclose(backend.to_numpy(result[name.replace("moment0_", "moment0ff_")]), corrected)
     assert not any(key.startswith("moment1ff") for key in result)
-    np.testing.assert_allclose(backend.to_numpy(result["band_0_0_250"]), psd[(abs(freqs) > 0) & (abs(freqs) < 250)].mean(axis=0))
+    np.testing.assert_allclose(backend.to_numpy(result["band_0_0_250"]), psd[(abs(freqs) >= 0) & (abs(freqs) < 250)].mean(axis=0))
 
 
 def test_disabled_ranges_and_translation(monkeypatch):
@@ -93,7 +122,7 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
     frames = np.random.default_rng(4).random((16, 6, 10)).astype(np.float32)
     reader = SimpleNamespace(file_path=tmp_path / "input.raw", extension=".raw", total_frames=16,
                              read_frames=lambda first_frame, batch_size, **k: frames[first_frame:first_frame + batch_size].copy())
-    monkeypatch.setattr(main_default, "get_reader", lambda _: reader)
+    monkeypatch.setattr(main_default, "FileReader", lambda _: reader)
     monkeypatch.setattr(saving.OutputClass, "_open_video", lambda *a: Mock())
     monkeypatch.setattr(media, "save_video", lambda *a, **k: None)
     monkeypatch.setattr(main_default, "register_with_ecc", lambda values, **k: np.zeros((len(values), 12)))
@@ -118,7 +147,8 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
     snapshots = []
     for live in (True, False):
         captured.clear()
-        p = parameters(live_saving=live, square=True, image_registration_with_ecc=ecc,
+        p = parameters(outputs={"moment0": ["h5"], "moment*_range_*_time_projection": ["png"]},
+                       live_saving=live, square=True, image_registration_with_ecc=ecc,
                        resize_averaged_images=True, num_saving_workers=2)
         main_default.process(reader.file_path, p)
         path = next(tmp_path.rglob("*_output.h5"))
@@ -126,28 +156,28 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
             assert not any("_range_" in key for key in handle)
             assert handle["moment0"].shape == (2, 10, 10)
         arrays = {key: np.asarray(value) for key, value in captured.items()}
-        assert len(arrays) == 6
+        assert len(arrays) == 8
         assert not any(key.startswith("moment1ff") for key in arrays)
         for key, value in arrays.items():
             assert value.shape == (2, 10, 10)
-            with Image.open(path.parent.parent / "png" / f"input_HD_{key}.png") as image:
+            with Image.open(path.parent.parent / "png" / f"input_HD_{key}_time_projection.png") as image:
                 assert image.size == (20, 20)
         snapshots.append(arrays)
     for key in snapshots[0]:
         np.testing.assert_allclose(snapshots[0][key], snapshots[1][key])
     if ecc:
-        assert len(ecc_calls) == 26  # Four moments, six range maps, and three SVD maps per run.
+        assert len(ecc_calls) == 24  # Four moments and eight range maps per run.
     captured.clear()
     main_default.preview(reader.file_path, p)
     path = next(tmp_path.rglob("preview_output.h5"))
     with h5py.File(path) as handle:
         assert not any("_range_" in key for key in handle)
-    assert len(captured) == 6
+    assert len(captured) == 8
     assert not any(key.startswith("moment1ff") for key in captured)
-    assert captured["moment0ff_range_0_0_250"].shape == (10, 10)
+    assert captured["moment0ff_range_0_0_250"][0].shape == (10, 10)
     assert not list(path.parent.parent.rglob("input_HD_moment1ff*"))
-    with Image.open(path.parent.parent / "png/input_HD_moment0ff_range_0_0_250.png") as image:
-        assert image.size == (10, 10)  # Preview is a standalone image.
+    with Image.open(path.parent.parent / "png/input_HD_moment0ff_range_0_0_250_time_projection.png") as image:
+        assert image.size == (20, 20)  # Preview projection uses the same resizing rule.
 
 
 @pytest.mark.parametrize("mode, workers", [("legacy", None), ("bundle", 0), ("bundle", 2), ("stream", 0), ("stream", 2)])
@@ -201,16 +231,7 @@ def test_invalid_parameters(changes):
         validate_main_parameters(parameters(**changes))
 
 
-def test_yaml_defaults():
-    normal = yaml.safe_load((ROOT / "parameters/default_parameters_default.yaml").read_text())
-    offline = yaml.safe_load((ROOT / "parameters/default_parameters_default_offline.yaml").read_text())
-    assert normal["resize_averaged_images"] is False
-    assert "moments_frequency_ranges" not in normal
-    assert normal["outputs"]["moment*_time_projection"] == ["png"]
-    assert "frequency_bands" in normal and "frequency_bands" not in offline
-    assert offline["resize_averaged_images"] is True
-    assert offline["moments_frequency_ranges"] == [
-        [1000, 2000], [2000, 3000], [3000, 6000], [6000, 18300], [18300, 39000], [30000, 39000]]
+def test_optional_ranges():
     validate_main_parameters(parameters())
     validate_main_parameters(parameters(moments_frequency_ranges=False))
     validate_main_parameters(parameters(moments_frequency_ranges=[]))

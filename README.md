@@ -26,25 +26,73 @@ uv sync --all-extras
 
 ### Processing pipelines
 
-Available pipeline names are `default`, `lsci`, `pca_accumulation`,
+Available pipeline names are `default`, `fast`, `lsci`, `pca_accumulation`,
 `sliding_shack_hartmann`, and `split_apertures`. Each supports preview and
 processing with the profiles in `parameters/`.
 
-For Laser Doppler Holography rendering keep using the `default` pipeline.
+Use `fast` for contiguous Fresnel processing with FFT moments or PCA maps,
+grouped accumulation, and deferred saving. [Fast pipeline guide](docs/fast-pipeline.md).
 
 See [How the main pipeline works](docs/main-pipeline.md) for the processing
 stages, data flow, execution modes, and remaining design concerns. 
 
-### Preview
+### Configuration defaults and presets
 
-```bash
-holodoppler preview "D:\path\to\holo.holo" "./parameters/default_parameters_default.yaml"
+Each pipeline loads `parameters/defaults/<pipeline_name>.yaml` before applying
+your configuration and CLI overrides. The filename of your configuration is
+arbitrary. For example, both files in `parameters/presets/` select the
+`default` pipeline. The separate `fast` pipeline uses `defaults/fast.yaml`.
+
+A partial configuration can be as short as
+
+```yaml
+pipeline_name: default
+backend: numpy
+outputs:
+  moment0: [h5]
 ```
 
-### Process
+**Upgrading older configurations** — omitted settings now inherit the canonical
+YAML values, including registration, autofocus, and export settings. Check the
+reference batch sizes and PCA window when processing short recordings.
+For the default pipeline, omitting `outputs` enables the canonical export list.
+An explicit mapping replaces the entire list, and `outputs: {}` disables exports.
+Fast uses `outputs: auto` to choose HDF5 datasets for the selected mode.
+
+Update scripts that reference the previous flat filenames. For example,
+`parameters/default_parameters_default.yaml` moved to
+`parameters/defaults/default.yaml`. The GUI seeds editable copies of both
+directories and keeps existing user files.
+
+### Preview and process
+
+Give a recording or directory to either command, or use a list file as shown below.
 
 ```bash
-holodoppler process "D:\path\to\holo.holo" "./parameters/default_parameters_default.yaml"
+holodoppler preview recording.holo
+holodoppler process recording.holo -c experiment.yaml
+holodoppler process recording.holo -p fast --backend numpy --set accu=3
+holodoppler preview recording.holo --set zero_padding='[10, 10]' --traceback
+```
+
+Use `-c` / `--config` for YAML or JSON. The pipeline comes from `-p` / `--pipeline`,
+then the configuration's `pipeline_name`, then `default`. The chosen pipeline
+supplies defaults for omitted settings. Repeat `--set KEY=VALUE` for numbers,
+booleans, nulls, strings or bracketed lists. The last assignment wins.
+Use `--traceback` for full CLI exceptions in the terminal. The log file keeps
+tracebacks either way.
+
+Positional configuration files and direct parameter flags are deprecated.
+For example, replace `recording.holo experiment.yaml --accu=3` with
+`recording.holo -c experiment.yaml --set accu=3`.
+
+For repeated local runs, activate the environment and set a shell variable once.
+Only the helper script reads it. With no arguments the script runs a preview.
+
+```bash
+export HOLO_INPUT="/data/my recording.holo"
+scripts/local-run.sh
+scripts/local-run.sh process -p fast
 ```
 
 ### Run the GUI
@@ -77,13 +125,31 @@ reference before shifts or square resizing. The gallery retains it after
 processing. Saved previews still produce their full first-batch output bundle,
 but return the registration-reference image too.
 
-### Run a Batch of Files in CLI
+### Process a directory or list
 
 ```bash
-holodoppler process --batch "path/to/files.txt" "./parameters/default_parameters_debug.json"
+holodoppler process recordings/ -c experiment.yaml
+holodoppler preview --list files.txt
+holodoppler process --list files.txt -p fast
 ```
 
-Give a `.txt` file with one `.holo` or `.cine` path per line.
+`--batch` is an alias for `--list`. Both take a text file with one recording or
+directory per line. Relative paths start at the current working directory.
+For example, this list processes the calibration recording first, then each
+directory in order.
+
+```text
+# first group
+calibration.holo
+recordings/run 1/
+recordings/run 2/
+```
+
+Each directory contributes its immediate `.holo` and `.cine` files in filename
+order. Blank lines and comments are ignored. Missing entries and empty
+directories produce warnings. A list with no usable inputs fails. Processing
+continues after individual failures and exits with a failure status if any
+recording failed.
 
 ### Processing and saving workers in the default pipeline
 
@@ -136,6 +202,12 @@ format. All `DEBUG`, `INFO`, `WARNING`, and `ERROR` messages are saved to:
 %APPDATA%\HoloDoppler\<version>\logs\holodoppler.log
 ```
 
+Starting with version 1.7, released Windows executables store settings, parameter
+presets, and logs in `%APPDATA%\HoloDoppler\build\<version>` (for example,
+`build\1.7`), separately from source runs. Earlier releases use
+`%APPDATA%\HoloDoppler\<version>`. The log file is `logs\holodoppler.log`
+inside the corresponding folder.
+
 To add messages to any processing file, import the shared logger and call the
 method that matches the message:
 
@@ -152,6 +224,62 @@ try:
 except Exception:
     logger.exception("Could not save results")  # Includes the traceback
     raise
+```
+
+### Paint manual artery, vein, and optic-disc masks
+
+```powershell
+python scripts/h5_exploration/h5_mask_painter.py "path/to/sample.holo"
+```
+
+You can also pass the `sample` run folder, `sample_HD`, its `h5` folder,
+or an HDF5 file directly. With no argument, use **Open file** or **Open run folder**.
+For a recording, the app opens the alphabetically first HDF5 in
+`sample/sample_HD/h5/`. It displays the time average of `moment0ff`, falling
+back to `moment0`, including datasets inside groups. Arrays remain in native
+`(NT, NY, NX)` order; masks are `(NY, NX)` without transposing or flipping.
+The mean is computed in batches. Display contrast uses the 1st–99th percentiles;
+gamma and overlay opacity affect only the display.
+
+Paint **Artery**, then **Next mask** for **Vein**, then **Optic disc**.
+Left-drag paints, right-drag erases; adjust radius in pixels. Use the toolbar
+for zoom/pan, and deactivate its tool to resume painting. Undo/redo retains up
+to 30 edits. Layers are independent, allowing artery/vein crossings.
+**Soft value [0,1]** paints probabilities (sometimes called logits by DopplerView).
+Binary masks use `value > 0.5`; fractional layers are also saved for further editing.
+
+**Save** writes the EyeFlow companion
+`sample/sample_DV/h5/sample_DV.h5`; `--output PATH` or **Save as** changes it.
+Existing masks at that destination are reopened automatically. Saving updates
+the DopplerView paths `segmentation/Retina/{artery_mask,vein_mask,vessel_mask,
+vessel_segmentation_logits}` and `segmentation/OpticDisc/{mask,center,width,height}`.
+Vessel support is the union of artery and vein. Optic-disc center is `(x,y)`
+and dimensions come from the painted bounding box; empty discs have no geometry.
+Fractional layers use a `_probability` suffix alongside each painted mask.
+EyeFlow thresholds `vessel_segmentation_logits` at `> 0.1`, so low-confidence
+soft pixels can enter its vessel support even when excluded from binary masks.
+
+The output has `provenance/manual = true`, `annotation_method = manual_brush`,
+source HDF5/background names, and a UTC timestamp. Mask datasets also carry
+manual annotation attributes. Saving is atomic and retains unrelated existing
+DV fields, but removes old retinal topology labels because painting invalidates
+them. Previously computed DV analyses are not recalculated. This supplies manual
+segmentation inputs; it does not generate DopplerView topology or analysis results.
+The original HD file is never modified.
+
+## 3. Run the tests
+
+Install the `dev` extra for pytest and run these commands from the repository root.
+
+```bash
+# HDF5 exploration tools only
+python -m pytest tests/analysis
+
+# Main application only
+python -m pytest tests --ignore=tests/analysis
+
+# Both suites
+python -m pytest tests
 ```
 
 ## License

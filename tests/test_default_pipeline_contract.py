@@ -1,7 +1,7 @@
 """Regression checks for power, averaging, backend selection and moment names."""
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, MagicMock
 
 import numpy as np
 import pytest
@@ -17,9 +17,9 @@ from holodoppler.pipelines import main_default as pipeline
 
 
 def parameters(**updates):
-    path = Path(__file__).resolve().parents[1] / "parameters/default_parameters_default.yaml"
+    path = Path(__file__).resolve().parents[1] / "parameters/defaults/default.yaml"
     result = yaml.safe_load(path.read_text())
-    result.pop("outputs", None)
+    result["outputs"] = {key: ["h5"] for key in ("moment*", "band_*", "spectrum_line", "svd_*", "pc_sum_*", "averaged_spectrogram")}
     result.update(pca_compute=False, compute_gaussian_width=False)
     result.update(
         backend="numpy", sampling_freq=800, pixel_pitch=[1e-6, 1e-6], z=.1,
@@ -42,6 +42,30 @@ def cpu_backend():
     backend.set_backend("numpy")
     yield
     backend.set_backend(previous)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_main_svd_toggle_controls_filtering_and_dc(monkeypatch, enabled):
+    frames = (np.random.default_rng(42).normal(size=(8, 3, 5)) + 4).astype(np.complex64)
+    monkeypatch.setattr(pipeline, "fresnel_transform", lambda *a, **k: frames.copy())
+    transform = Mock(wraps=pipeline.fourier_time_transform)
+    monkeypatch.setattr(pipeline, "fourier_time_transform", transform)
+    p = parameters(svd_filter=enabled, svd_threshold=2, svd_remove_dc=True,
+                   svd_remove_spatial_dc=True, svd_remove_nyquist_modes=True,
+                   outputs={"moment0": ["h5"]})
+    pipeline._process_batch(p, frames)
+    expected = pipeline.svd_filter(
+        np, backend.linalg, frames, 2 if enabled else -1,
+        remove_dc=True, remove_spatial_dc=True, remove_nyquist_modes=True)
+    np.testing.assert_allclose(transform.call_args.args[2], expected, atol=1e-5)
+    if not enabled:
+        np.testing.assert_array_equal(transform.call_args.args[2], frames)
+
+
+@pytest.mark.parametrize("value", [0, 1, "false", None])
+def test_svd_toggle_requires_boolean(value):
+    with pytest.raises(TypeError, match="svd_filter must be a boolean"):
+        validate_main_parameters(parameters(svd_filter=value))
 
 
 @pytest.mark.parametrize("temporal_dc", [False, True])
@@ -260,7 +284,7 @@ def test_fft_is_unconditional_and_directional_receives_power(monkeypatch, corner
     expected = abs(spectrum) ** 2 * (3 if corner else 1)
     np.testing.assert_allclose(directional.call_args.args[2], expected)
     frequencies = np.fft.fftfreq(8, 1 / 800)
-    selected = (abs(frequencies) > 0) & (abs(frequencies) < 400)
+    selected = (abs(frequencies) >= 0) & (abs(frequencies) < 400)
     for order in range(3):
         np.testing.assert_allclose(result[f"moment{order}"],
             (expected[selected] * frequencies[selected, None, None] ** order).sum(axis=0))
@@ -298,10 +322,10 @@ def test_psd_mean_uses_all_complete_batches(monkeypatch, live, ecc, workers):
 @pytest.mark.parametrize("selection", ["numpy", "auto", "cupy"])
 def test_cli_backend_override_reaches_each_default_entrypoint(monkeypatch, mode, selection):
     monkeypatch.setattr(command, "configure_logging", lambda: None)
-    args = SimpleNamespace(tictoc=False, debug=False, backend=selection, dynamic_options={})
-    p = _apply_cli_overrides(parameters(), args)
+    args = SimpleNamespace(pipeline=None, backend=selection, dynamic_options={})
+    p = _apply_cli_overrides(parameters(outputs={}), args)
     reader = SimpleNamespace(extension=".raw", total_frames=0)
-    monkeypatch.setattr(pipeline, "get_reader", lambda path: reader)
+    monkeypatch.setattr(pipeline, "FileReader", lambda path: reader)
     choose = Mock(wraps=backend.set_backend)
     monkeypatch.setattr(backend, "set_backend", choose)
     # Force deterministic CPU fallback while still checking the requested selection.
@@ -311,7 +335,7 @@ def test_cli_backend_override_reaches_each_default_entrypoint(monkeypatch, mode,
         reader.read_frames = lambda **kw: np.ones((8, 3, 5), np.float32)
         monkeypatch.setattr(pipeline, "_process_one_batch", lambda *a, **kw:
             ({f"moment{suffix}": np.ones((3, 5)) for suffix in ("0", "0ff", "1", "2")}, None))
-        monkeypatch.setattr(pipeline, "save_outputs", lambda **kw: None)
+        monkeypatch.setattr(pipeline, "DefaultOutput", MagicMock())
     _run_pipeline(Path("input.raw"), p, mode)
     choose.assert_called_once_with(selection)
     assert backend.get_backend_name() == "numpy"
@@ -355,6 +379,7 @@ def test_pca_sum_averages_full_packets_before_svd(monkeypatch):
     {"pca_compute": True, "pca_time_window": 32},
 ])
 def test_invalid_pca_parameters(updates):
+    updates = {"pca_compute": True, **updates}
     with pytest.raises((TypeError, ValueError), match="pca_"):
         validate_main_parameters(parameters(**updates))
 
@@ -376,13 +401,13 @@ def test_block_svd_follows_global(monkeypatch, enabled, dc, global_threshold):
         svd_filter_by_bloc_window_size=2, svd_filter_by_bloc_threshold=0,
         svd_threshold=global_threshold, svd_remove_dc=dc,
         svd_remove_spatial_dc=False), data)
-    expected = svd_filter(np, np.linalg, data, global_threshold, remove_dc=dc)
+    expected = svd_filter(np, backend.linalg, data, global_threshold, remove_dc=dc)
     global_filter.assert_called_once()
     assert local_filter.call_count == int(enabled)
     if enabled:
         np.testing.assert_allclose(local_filter.call_args.args[2], expected, atol=1e-6)
         assert local_filter.call_args.kwargs["remove_dc"] == dc
-        expected = svd_filter_by_bloc(np, np.linalg, expected, 2, 0, dc)
+        expected = svd_filter_by_bloc(np, backend.linalg, expected, 2, 0, dc)
     np.testing.assert_allclose(transform.call_args.args[2], expected, atol=1e-6)
 
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import logging
+from copy import copy
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 import multiprocessing
 import os
@@ -58,7 +59,10 @@ def get_log_path() -> Path:
     except (OSError, ValueError, ImportError):
         app_version = "dev"
     version_dir = re.sub(r"[^A-Za-z0-9_.-]+", "_", app_version).strip("._") or "dev"
-    return base_dir / "HoloDoppler" / version_dir / "logs" / "holodoppler.log"
+    app_dir = base_dir / "HoloDoppler"
+    if getattr(sys, "frozen", False):
+        app_dir = app_dir / "build"
+    return app_dir / version_dir / "logs" / "holodoppler.log"
 
 
 def _stream_is_writable(stream: object) -> bool:
@@ -79,6 +83,10 @@ class _ConsoleHandler(logging.StreamHandler):
                 None,
             )
         if self.stream is not None:
+            if getattr(record, "hide_console_traceback", False):
+                # The file handler may already have cached formatted exception text.
+                record = copy(record)
+                record.exc_info = record.exc_text = None
             super().emit(record)
 
 

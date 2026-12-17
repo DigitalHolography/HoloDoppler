@@ -21,11 +21,11 @@ def cpu_backend():
     backend.set_backend(previous)
 
 
-def matlab_reference(spectrum, f1, f2, fs):
+def band_reference(spectrum, f1, f2, fs):
     # Explicit bin loop provides an independent reference for the vectorized helper.
     result = np.zeros(spectrum.shape[1:])
     for frequency, values in zip(np.fft.fftfreq(len(spectrum), 1 / fs), spectrum):
-        if abs(frequency) >= f1 and (f2 is None or abs(frequency) <= f2):
+        if abs(frequency) >= f1 and (f2 is None or abs(frequency) < f2):
             p = np.abs(values)
             positive = p > 0
             result[positive] += p[positive] * np.log(p[positive])
@@ -41,19 +41,19 @@ def test_entropy_zero_bins_and_unnormalized_magnitude():
     spectrum[0, 1, 1] = 100
     with np.errstate(all="raise"):
         result = neg_spectral_entropy(np, spectrum, 100, 200, 800)
-    np.testing.assert_allclose(result, [[5 * np.log(5), .5 * np.log(.5), 0],
+    np.testing.assert_allclose(result, [[5 * np.log(5), 0, 0],
                                        [2 * np.log(2), 0, 0]])
 
 
 @pytest.mark.parametrize("size", [7, 8])
 @pytest.mark.parametrize("band", [(0, None), (100, 200), (200, 200), (500, 600)])
-def test_matches_matlab_reference(size, band):
+def test_matches_band_reference(size, band):
     rng = np.random.default_rng(3)
     spectrum = rng.normal(size=(size, 3, 5)) + 1j * rng.normal(size=(size, 3, 5))
     spectrum[0] = 0
     for scale in (.1, 1, 10):
         actual = neg_spectral_entropy(np, spectrum * scale, *band, 800)
-        np.testing.assert_allclose(actual, matlab_reference(spectrum * scale, *band, 800))
+        np.testing.assert_allclose(actual, band_reference(spectrum * scale, *band, 800))
 
 
 def test_cupy_parity():
@@ -101,12 +101,12 @@ def test_spectrum_band_and_reference(monkeypatch, welch, corners, skip):
                    outputs={"neg_spectral_entropy": ["h5"]},
                    registration_image="neg_spectral_entropy")
     spectrum = pipeline.fourier_time_transform(np, backend.fft, frames)
-    expected = matlab_reference(spectrum, 100, 200, 800 / skip)
+    expected = band_reference(spectrum, 100, 200, 800 / skip)
     result = pipeline._process_batch(p, frames)["neg_spectral_entropy"]
     np.testing.assert_allclose(result, expected, rtol=1e-6)
     changed = pipeline._process_batch(dict(p, low_freq=0, high_freq=400), frames)
     np.testing.assert_allclose(changed["neg_spectral_entropy"],
-                               matlab_reference(spectrum, 0, 400, 800 / skip), rtol=1e-6)
+                               band_reference(spectrum, 0, 400, 800 / skip), rtol=1e-6)
     assert not np.allclose(changed["neg_spectral_entropy"], result)
     # Registration dependencies compute the map even without an export selection.
     p.update(outputs={}, image_registration=True)

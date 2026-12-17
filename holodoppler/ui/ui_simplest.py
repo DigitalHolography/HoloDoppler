@@ -17,11 +17,12 @@ except Exception:
 
 from holodoppler.cli import preview, process
 from holodoppler.config import load_config
+from holodoppler.config.defaults import parameters_dir
 from holodoppler.logging import configure_logging, logger
 
 APP_NAME = "HoloDoppler"
 SUPPORTED = {".holo", ".cine", ".txt"}
-DEFAULT_CONFIG = Path("./parameters/default_parameters_default.yaml")
+DEFAULT_CONFIG = parameters_dir() / "defaults/default.yaml"
 
 # ------------------------------------------------------------------
 # DND availability check – root window will inherit from TkinterDnD.Tk if present

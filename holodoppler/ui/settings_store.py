@@ -183,8 +183,6 @@ class SettingsStore:
         raw_path = state.get("selected_parameters_path")
         if isinstance(raw_path, str):
             selected_path = Path(raw_path)
-            if should_migrate_default and selected_path.name == previous_default_name:
-                return self._default_parameters_path()
             if self._is_preset_parameters_path(selected_path):
                 return selected_path
 
@@ -207,7 +205,8 @@ class SettingsStore:
 
     def _seed_default_parameters(self) -> None:
         for source_path in self._default_parameter_sources():
-            target_path = self.parameters_dir / source_path.name
+            target_path = self.parameters_dir / source_path.relative_to(parameters_dir())
+            target_path.parent.mkdir(parents=True, exist_ok=True)
             if not target_path.exists():
                 shutil.copy2(source_path, target_path)
 
@@ -292,7 +291,7 @@ class SettingsStore:
 def _iter_parameter_files(directory: Path) -> list[Path]:
     files: list[Path] = []
     for suffix in PARAMETER_SUFFIXES:
-        files.extend(directory.glob(f"*{suffix}"))
+        files.extend(directory.rglob(f"*{suffix}"))
     return sorted(files, key=lambda item: item.name.lower())
 
 

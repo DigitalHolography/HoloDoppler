@@ -6,7 +6,8 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from .constants import APPDATA_SLUG, DEFAULT_PARAMETERS_NAME
+from .constants import APPDATA_SLUG
+from holodoppler.config.defaults import parameters_dir
 
 
 def project_root() -> Path:
@@ -44,27 +45,17 @@ def appdata_root() -> Path:
 
 def app_settings_dir() -> Path:
     version_dir = re.sub(r"[^A-Za-z0-9_.-]+", "_", get_package_version()).strip("._")
-    return appdata_root() / APPDATA_SLUG / (version_dir or "dev")
+    base = appdata_root() / APPDATA_SLUG
+    if getattr(sys, "frozen", False):
+        base = base / "build"
+    return base / (version_dir or "dev")
 
 
 def legacy_app_settings_dir() -> Path:
-    return appdata_root() / APPDATA_SLUG / "current_version"
-
-
-def parameters_dir() -> Path:
-    """Locate presets from the checkout, installed package, or frozen application."""
+    base = appdata_root() / APPDATA_SLUG
     if getattr(sys, "frozen", False):
-        candidates = [Path(sys.executable).resolve().parent / "parameters"]
-        bundle = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
-        candidates.extend((bundle / "parameters", bundle / "holodoppler" / "parameters"))
-    else:
-        package = Path(__file__).resolve().parents[1]
-        candidates = [package.parent / "parameters", package / "parameters"]
-    for candidate in candidates:
-        if (candidate / DEFAULT_PARAMETERS_NAME).is_file():
-            return candidate
-    raise FileNotFoundError("Parameter presets not found. Expected parameters/ in: "
-                            + ", ".join(str(path) for path in candidates))
+        base = base / "build"
+    return base / "current_version"
 
 
 def logo_path() -> Path | None:

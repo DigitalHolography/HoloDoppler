@@ -9,14 +9,14 @@ The other registered pipelines (`lsci`, `pca_accumulation`,
 ## Entry points and ownership
 
 ```bash
-holodoppler preview path/to/recording.holo parameters/default_parameters_default.yaml
-holodoppler process path/to/recording.holo parameters/default_parameters_default.yaml
+holodoppler preview path/to/recording.holo -c parameters/defaults/default.yaml
+holodoppler process path/to/recording.holo -c parameters/defaults/default.yaml
 ```
 
 To override the profile's backend for one run:
 
 ```bash
-holodoppler process path/to/recording.holo parameters/default_parameters_default.yaml --backend numpy
+holodoppler process path/to/recording.holo -c parameters/defaults/default.yaml --backend numpy
 ```
 
 The current profile uses these controls (excerpt, not a complete configuration):
@@ -33,6 +33,10 @@ the temporal FFT, and uses `moment0`, `moment0ff`, `moment1`, and `moment2`
 throughout computation, registration, rendering, and saving.
 
 The CLI loads YAML/JSON, applies overrides, and dispatches using `pipeline_name`.
+The private `_prepare_input()` calls the shared `prepare_parameters()` to merge
+the supplied settings over `parameters/defaults/default.yaml`, resolve recording
+metadata, derive computation flags and validate the resulting configuration.
+Reference and preview batch checks remain local to the default pipeline.
 The lazy registry maps `default` to `main_default.process` and `preview_default`
 to `main_default.preview`. The registry forwards callbacks only when the called
 function accepts them.
@@ -116,6 +120,31 @@ by `N`. Batch cadence is instead `sampling_freq / batch_stride`.
 
 ## 2. Wavefront correction and registration references
 
+### Symmetric propagation padding
+
+For `Fresnel` and `AngularSpectrum`, set `zero_padding: [pad_y, pad_x]` to
+add zeros to both sides of each spatial axis. For example, `[10, 20]` changes
+`(H, W)` to `(H + 20, W + 40)`. Values must be nonnegative integers; either
+axis may be zero. The default `false`, `null`, and `[0, 0]` disable padding.
+
+CLI overrides also accept bracketed lists for any parameter:
+
+```bash
+holodoppler process path/to/recording.holo --set zero_padding=[10,10]
+holodoppler preview path/to/recording.holo --set zero_padding='[10, 10]'
+```
+
+Lists may be nested and may include numbers, quoted strings, booleans, `null`,
+and trailing commas. Quote the entire list when it contains spaces.
+
+The Fresnel input kernel and any wavefront phase correction are applied before
+padding. Output Fresnel and angular-spectrum kernels use the padded dimensions.
+Propagation returns the full padded field, which feeds downstream processing;
+existing output resizing settings still apply. Preview and registration references
+use the same padding. Shack–Hartmann wavefront estimation remains unpadded.
+`ScalableAngularSpectrum` retains its own fixed padding and rejects positive
+`zero_padding` values.
+
 ### Fixed Shack-Hartmann autofocus
 
 When enabled, `_get_autofocus_phase_term()` reads a reference starting at
@@ -173,11 +202,28 @@ is estimated per processing batch, and for a separately processed reference.
 
 `_process_one_batch()` wraps `_process_batch()` and translation registration.
 
+Select `spatial_propagation: "ScalableAngularSpectrum"` for the bandlimited
+three-FFT Scalable Angular Spectrum (SAS) method of
+[Heintzmann, Loetgering and Wechsler (2023)](https://doi.org/10.1364/OPTICA.497809).
+Set both `shack_hartmann: false` and `shack_hartmann_autofocus: false`;
+the default presets enable autofocus, and SAS currently rejects both forms of
+wavefront estimation. SAS is available in the default pipeline, previews, and
+registration references, on NumPy and CuPy. Fresnel remains the default.
+
+The core `scalable_angular_spectrum_transform()` uses orthonormal FFTs and returns
+complex64 fields. By default it omits the final global and quadratic spatial
+phase, which does not change temporal power spectra or intensity images.
+Direct callers can set `use_output_kernel=True` to include these phase factors;
+no radiometric amplitude factor is applied. The pipeline always omits them,
+independently of `Fresnel_use_ouput_kernel`. The precompensation bandlimit can
+cause vignetting at large propagation distances; SAS does not guarantee an
+unvignetted field for arbitrary distances or input spectra.
+
 1. **Optional spatial filtering:** `filter_2d()` applies a spatial FFT, removes
    a central elliptical low-frequency region, and transforms back.
 2. **Optional live wavefront estimate:** used only when fixed autofocus is
    disabled and `shack_hartmann` is enabled.
-3. **Spatial propagation:** Fresnel or angular spectrum reconstructs complex
+3. **Spatial propagation:** Fresnel, angular spectrum, or scalable angular spectrum reconstructs complex
    holograms, applying the supplied phase correction when present.
 4. **SVD clutter rejection:** holograms are cast to complex64. The implementation
    forms an `N × N` temporal covariance, eigendecomposes it, and projects away
@@ -203,8 +249,7 @@ is estimated per processing batch, and for a separately processed reference.
    remain unchanged; strides larger than the segment length leave gaps.
 7. **Directional intermediates:** optional positive/negative maps are zeroth
    moments (sums of power) over directional PSD bins, with energy-preserving
-   flat-field normalization. The existing inclusive directional bin intervals
-   are preserved; they differ from the strict moment-band mask below.
+   flat-field normalization. DC belongs to the nonnegative map only.
 8. **Moments and bands:** reduce selected frequency bins into spatial maps.
 9. **Flat-field correction:** `moment0ff = moment0 / gaussian_filter(moment0, sigma)`,
    returning zero wherever the blurred denominator is zero (also for extra ranges).
@@ -212,8 +257,35 @@ is estimated per processing batch, and for a separately processed reference.
     `moment0ff` and apply it to the selected scalar maps, Doppler intermediates, and
     retained PSD. Save the shift as `registration`.
 
-The main frequency mask uses **strict** bounds:
-`low_freq < abs(f) < high_freq`; omitting `high_freq` removes the upper bound.
+### Frequency bounds in YAML
+
+All Hz bands include the lower cutoff and exclude the upper cutoff.
+Moments, band power, negative spectral entropy and directional Doppler select
+`low <= abs(f) < high`. Color Doppler uses `low <= f < high` on nonnegative bins.
+Adjacent bands therefore count their shared boundary exactly once.
+
+```yaml
+low_freq: 0
+high_freq: end
+frequency_bands: [[0, 3000], [3000, nyquist]]
+moments_frequency_ranges: [[0, end]]
+color_Doppler_low_frequency_band: [0, 3000]
+color_Doppler_high_frequency_band: [3000, nyquist]
+directional_Doppler_frequency_band: [0, end]
+```
+
+- `nyquist` resolves to `sampling_freq / skip_every / 2` after metadata loading.
+  The upper cutoff excludes the even-length FFT bin at negative Nyquist.
+- `end` resolves to the next representable number above Nyquist. It includes
+  that bin once, in the negative directional map. Odd-length FFTs have no
+  Nyquist bin, so the two keywords select the same bins.
+- Both keywords also work for `compute_gaussian_width_prefilter_max_freq`.
+  A null directional band still inherits the main band. The fast pipeline's
+  `frequency_ranges` use raw FFT indices and keep their own half-open convention.
+
+Saved range names use resolved numeric cutoffs. Use output globs when
+processing recordings with different sampling rates.
+
 Frequencies retain their signs in the moment calculation:
 
 ```text
@@ -227,20 +299,59 @@ frequency-bin width. `moment1` can cancel between positive and negative frequenc
 it is not a mean speed. Interpreting these as physical flow quantities requires
 additional calibration and conventions outside this function.
 
+### Experimental twin-image suppression
+
+Enable this option to estimate focused power from each batch's accumulated
+`moment0`. The original moments and spectra remain available and unchanged.
+
+```yaml
+twin_image_removal: true
+twin_image_iterations: 10
+twin_image_strength: 1.0
+twin_image_sigma: 30.0
+```
+
+The default `moment*` rules include the corrected image. For custom exports,
+add these entries under `outputs` to compare images and their temporal means.
+
+```yaml
+outputs:
+  moment0: [h5, avi]
+  moment0_twin_removed: [h5, avi]
+  moment0_time_projection: [png]
+  moment0_twin_removed_time_projection: [png]
+```
+
+The model assumes incoherent addition of focused power and a co-located,
+Gaussian-blurred copy. Strength is the relative power of the copy (zero
+returns the input). Sigma is its standard deviation in reconstruction pixels
+before registration or resizing. Estimate it from the spread of a narrow
+feature at the current optical settings. The default 30 pixels is uncalibrated.
+This approximation can suppress genuine broad structures, especially when
+coherent interference remains. Check the original alongside the estimate.
+
+Richardson–Lucy iteration starts from `moment0 / (1 + strength)` and uses two
+reflected-boundary Gaussian filters per iteration. The correction precedes
+registration and receives the same shifts and ECC transforms as the original.
+Set `registration_image: moment0_twin_removed` to use it for the reference
+and display-only preview. This also changes the image used to estimate shifts.
+
 ## 4. Outputs and finalization
 
 | Saved name | Meaning / shape before saving |
 | --- | --- |
 | `moment0`, `moment1`, `moment2` | Canonical names throughout processing; one `(H,W)` map per batch |
 | `moment0ff` | Gaussian flat-field-normalized `moment0` |
+| `moment0ff_evm` | Optional final phase motion magnification of the completed `moment0ff` sequence |
 | `spectrum_line` | Spatial mean of the full PSD; `(N,)` per batch |
 | `band_k_low_high` | Mean PSD over the selected symmetric band; NaN if empty |
 | `moment0_range_*`, `moment1_range_*`, `moment0ff_range_*` | Optional additional range moments and normalized power |
 | `spectrograms` | Spatially resized, frequency-selected and frequency-binned PSD per batch |
 | `averaged_spectrogram` | Full PSD averaged over the number of completed batches |
 | `registration`, `registration_ecc` | Translation shifts and optional ECC transformations |
-| `color_Doppler_image` | RGB composite from Gaussian-normalized low/high positive-frequency magnitude bands |
+| `color_Doppler_image` | RGB composite from Gaussian-normalized low/high nonnegative-frequency power bands |
 | `directional_Doppler_image` | HSV-derived RGB encoding of positive/negative spectrum maps |
+| `directional_Doppler_m0_positive`, `directional_Doppler_m0_negative` | Separate grayscale M0+/M0− maps used by the directional composite |
 | `shack_hartmann_*` | Optional wavefront, subaperture, coefficient and shift diagnostics |
 
 With ECC disabled, `_finalize_spatial_result()` optionally resizes scalar maps
@@ -248,11 +359,9 @@ to `(max(H,W), max(H,W))`, then renders color/directional composites and removes
 their internal intermediates. This stretches rectangular maps; it is not padding.
 The default color mode decorrelation-stretches `[high, low, low]`; an alternative
 uses Lab color with `moment0` lightness.
-Each color band sums spectral magnitudes over MATLAB-style bins
-`round(low*N/fs)+1:round(high*N/fs)`, clamped to `1:ceil(N/2)`.
+Each color band sums power from the FFT or Welch PSD.
 Its Gaussian background uses `max(registration_flatfield_gw, 20)` with
-replicate padding; zero backgrounds produce zero. With Welch enabled,
-magnitudes are obtained from the square root of the Welch power spectrum.
+replicate padding. Zero backgrounds produce zero.
 
 ECC runs after all batches on the CPU, using the first computed `moment0ff` as
 reference. It can follow translation registration if both are enabled. It warps
@@ -294,7 +403,7 @@ The shared `run_batches()` always delivers results in input order:
   bounds all admitted batches, including pending reads. Consumption waits for
   the oldest result's download.
 
-With `live_saving: true` and ECC disabled, results go straight to `OutputClass`.
+With `live_saving: true` and ECC disabled, results go straight to `DefaultOutput`.
 With live saving disabled, temporal outputs are allocated after the first result
 and retained for all batches. **ECC forces this buffering even with live saving
 enabled.** On GPU, the full-PSD aggregate stays on device until finalization;
@@ -349,37 +458,32 @@ zero-denominator flat-field division, configurable temporal FFT, amplitude-based
 directional power, and internal moment-name translation. Remaining observations
 come from code review, not scientific validation against experimental recordings.
 
-1. **Directional bin boundaries differ from moment bands.** Directional maps now
-   sum the same PSD as the moments, including optional corner compensation, but
-   retain inclusive, one-based-derived bin intervals. These can include DC at low
-   cutoffs, whereas moment masks use strict `fftfreq` bounds. Agree on the scientific
-   binning convention before changing these boundaries.
-2. **Moments are raw sums.** Signed `moment1` cancellation, unnormalized `moment2`,
+1. **Moments are raw sums.** Signed `moment1` cancellation, unnormalized `moment2`,
    and the distinction between band means and moment sums need to remain explicit
    in the output contract and metadata.
-3. **There are two orchestration implementations.** `core/pipeline.py` provides
+2. **There are two orchestration implementations.** `core/pipeline.py` provides
    setup, accumulation, ECC and saving for other pipelines. The default pipeline
    still owns its own orchestration for GPU aggregation and delayed color rendering.
    Default preview and process share local setup and validation helpers without
    importing `core.pipeline`.
-4. **Output meaning is encoded in strings and dimensions.** Registration, resizing
+3. **Output meaning is encoded in strings and dimensions.** Registration, resizing
    and saving independently infer semantics from keys and shapes. An output
    specification with axes, spatial/temporal role, registration policy and export
    formats would make additions safer. Generic saving shape inference can confuse
    a grayscale stack of width 3 or 4 with a color image.
-5. **Preview and full processing offer different guarantees.** Preview does not
+4. **Preview and full processing offer different guarantees.** Preview does not
    verify explicit-reference alignment, ECC, or spectrogram binning. Shared setup
    and finalization with an explicit preview policy would reduce drift.
-6. **Configuration is mutable and inconsistently defaulted.** Metadata resolution
+5. **Configuration is mutable and inconsistently defaulted.** Metadata resolution
    can change the caller's dictionary. Validation sometimes checks a default
    without inserting it, while processing later indexes the key directly. Build a
    complete resolved configuration once. Legacy spellings such as
    `Fresnel_use_ouput_kernel` and `save_spectograms` also remain.
-7. **Memory and time behavior can surprise users.** ECC buffers all outputs even
+6. **Memory and time behavior can surprise users.** ECC buffers all outputs even
    with live saving; video playback FPS is independent of acquisition cadence.
    Both should be visible before a run, with buffering estimates and distinct
    timing metadata.
-8. **`_process_to_output()` has many responsibilities.** It owns reference setup,
+7. **`_process_to_output()` has many responsibilities.** It owns reference setup,
    GPU aggregation, callbacks, ECC, and static/temporal saving. Explicit run state
    and finalization functions could clarify ownership and failure cleanup.
 
@@ -392,6 +496,21 @@ computation first; unavailable keys log a warning and fall back to `moment0ff`.
 With `pca_compute: true`, setting `pca_flatfield: true` applies Gaussian flatfield
 correction using `registration_flatfield_gw` and emits only `pca_sum_ff` instead
 of `pca_sum`. Both PCA variants support numerical and media exports.
+
+`pca_index_range` accepts integer bounds or effective rank expressions:
+
+```yaml
+pca_index_range: [0, 0.1*"effective rank"]
+```
+
+Each complete `pca_time_window` packet resolves its own bounds using entropy
+effective rank `exp(-sum(p * log(p)))`, where `p` is the normalized nonnegative
+PCA covariance eigenvalue spectrum. Expression bounds round up and are capped
+at the packet size. Components retain ascending eigenvalue order and the upper
+bound is exclusive, just as for integer slices. A zero-energy packet has rank
+zero; equal resolved bounds produce a zero image, and reversed bounds raise an
+error. Either bound may use an expression. To quote the entire expression in
+YAML, use `[0, '0.1*"effective rank"']`.
 
 The `pca_accumulation` pipeline always emits both `pca_sum` and `pca_sum_ff`.
 Each output averages PCA magnitude sums from `accumulation` consecutive
@@ -442,8 +561,8 @@ HDF5 and CSV use shape `(batches, temporal_components)`, with one batch per row.
 
 The optional `eigen_spectrogram` output stores the power spectrum of every main
 SVD temporal mode, including both removed and retained modes. Enable it with
-`outputs: {eigen_spectrogram: [h5]}`; it is disabled in the shipped profiles and
-is not computed by legacy configurations without `outputs`. Each batch provides
+`outputs: {eigen_spectrogram: [h5]}`. The canonical default enables this export.
+Each batch provides
 a real 2D `(mode, frequency)` array; HDF5 stacks these as `(batch, mode, frequency)`.
 Rows follow the descending eigenvalues in `svd_eigenvalues`. Columns follow
 `fftshift(fftfreq(batch_size, d=1/fs))`, where
@@ -492,10 +611,24 @@ outputs:
 ```
 
 The `_time_projection` PNGs average the component-sum images across batches.
-Negative `svd_threshold` still disables filtering; requested diagnostics then use
+`svd_filter` defaults to `true`. Set `svd_filter: false` to bypass the main
+SVD filter, including its temporal/spatial DC removal and Nyquist rejection,
+without changing the threshold. Local block SVD and Gaussian-width SVD have
+their own independent switches. A zero threshold remains a valid filter setting.
+Negative `svd_threshold` also disables filtering for older parameter files.
+When filtering is disabled, requested diagnostics use
 uncentered input, with zero static projection and all components in dynamic.
 `svd_dc` is zero when temporal removal is disabled or the threshold is negative.
 `svd_dc_spatial` is omitted when the threshold is negative.
+
+`svd_inverse_selection` defaults to `false`. Set it to `true` to keep the
+eigenmodes the global filter would otherwise remove and remove their complement.
+For example, `svd_threshold: 5` with `number_of_values` then keeps the five
+largest modes and removes the lower modes. This applies to all selection modes,
+including the combined Nyquist rejection. Temporal/spatial DC removal is unchanged,
+and a negative threshold still bypasses filtering. Static/dynamic PC summaries and
+diagnostics follow the actual removed/retained sets. Independent local,
+Shack-Hartmann, and Gaussian-width SVD filters retain their own behavior.
 
 Adaptive global SVD modes can replace `number_of_values`:
 
@@ -575,6 +708,28 @@ outputs:
   averaged_spectrogram: [h5]
 ```
 
+Enable `moment0ff_evm: [avi, mp4]` under `outputs` to run the phase EVM
+algorithm from `scripts/phase_evm.py` after all batches, ECC registration, and
+spatial resizing. It uses gain 5 and a 0.5-3 Hz band at the video's `output_fps`
+(30 by default; must exceed 6). Only the source `moment0ff` sequence is retained
+for this step during live saving; it need not be exported separately. Fourier
+workspaces use temporary disk files. A single-frame sequence is unchanged.
+The canonical default enables this output; the other presets disable it.
+Saved previews do not run temporal EVM.
+
+To save M0+ and M0− as separate grayscale videos, add these entries to `outputs`:
+
+```yaml
+  directional_Doppler_m0_positive: [avi]
+  directional_Doppler_m0_negative: [avi]
+```
+
+Either map can be selected independently, without exporting the combined
+`directional_Doppler_image`. They use `directional_Doppler_frequency_band` and
+the same energy-preserving flatfield normalization as the color composite,
+after registration and resizing. Use `[h5, avi]` to retain numerical maps too,
+or select their `_time_projection` outputs with `[png]` for average images.
+
 Exact names override glob rules, including an empty list to disable a dataset.
 Otherwise the last matching glob wins. Omitted datasets are not exported.
 Format lists accept `h5`, `avi`, `mp4`, `csv`, and `png`; paths retain the usual
@@ -612,7 +767,7 @@ cannot become a video merely because its last axis happens to have length 3 or 4
 Incompatible dataset/format pairs warn once with their name, shape, and reason,
 while compatible exports continue. Actual encoder and filesystem failures raise.
 
-YAML without `outputs` retains the legacy saving behavior. Other pipelines keep
-their existing interfaces. The default pipeline uses the new selection in saved
-previews as well as streaming and buffered processing; display-only previews
-continue computing only their registration reference.
+Omitting `outputs` inherits all export rules in the canonical default YAML.
+An explicit mapping replaces those rules, and `outputs: {}` disables all exports.
+The same rules apply to saved previews and full processing. Display-only
+previews compute only their registration reference.

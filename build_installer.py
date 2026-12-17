@@ -285,7 +285,7 @@ def _parameter_preset_files() -> list[Path]:
 
 def _validate_parameter_presets() -> None:
     files = _parameter_preset_files()
-    if not any(path.name == "default_parameters_default.yaml" for path in files):
+    if not any(path == PARAMETERS_DIR / "defaults/default.yaml" for path in files):
         raise FileNotFoundError(f"Default parameter preset not found in {PARAMETERS_DIR}")
     for path in files:
         if not isinstance(_read_parameter_file(path), dict):
@@ -296,13 +296,15 @@ def _copy_parameter_presets(target_dir: Path) -> None:
     sources = _parameter_preset_files()
     target_dir.mkdir(parents=True, exist_ok=True)
     for source_path in sources:
-        shutil.copy2(source_path, target_dir / source_path.name)
+        target = target_dir / source_path.relative_to(PARAMETERS_DIR)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_path, target)
 
 
 def _parameter_files_in(directory: Path) -> list[Path]:
     files: list[Path] = []
     for pattern in ("*.json", "*.yaml", "*.yml"):
-        files.extend(directory.glob(pattern))
+        files.extend(directory.rglob(pattern))
     return sorted(files, key=lambda item: item.name.lower())
 
 
@@ -402,7 +404,7 @@ def _run_pyinstaller(console: bool) -> None:
     ]
 
     for source_path in _parameter_preset_files():
-        command.extend(["--add-data", f"{source_path}{os.pathsep}parameters"])
+        command.extend(["--add-data", f"{source_path}{os.pathsep}parameters/{source_path.parent.relative_to(PARAMETERS_DIR).as_posix()}"])
 
     for hidden_import in FROZEN_HIDDEN_IMPORTS:
         command.extend(["--hidden-import", hidden_import])
@@ -614,7 +616,7 @@ def _run_release_smoke_test(
 
 def _verify_installed_parameters(install_dir: Path) -> list[Path]:
     parameters_dir = install_dir / "parameters"
-    expected = sorted(path.name for path in _parameter_preset_files())
+    expected = sorted(path.relative_to(PARAMETERS_DIR) for path in _parameter_preset_files())
     missing = [name for name in expected if not (parameters_dir / name).is_file()]
     if missing:
         raise RuntimeError(

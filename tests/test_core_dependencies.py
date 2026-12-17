@@ -128,7 +128,8 @@ def test_default_pipeline_processing_and_spectrogram_resize():
     from holodoppler.pipelines import main_default
     backend.set_backend('numpy')
     frames = np.random.default_rng(10).random((8, 4, 6)).astype(np.float32)
-    params = dict(spatial_propagation='Fresnel', z=.1, pixel_pitch=(1e-6, 1e-6), wavelength=852e-9,
+    from test_default_pipeline_contract import parameters
+    params = parameters(spatial_propagation='Fresnel', z=.1, pixel_pitch=(1e-6, 1e-6), wavelength=852e-9,
         Fresnel_use_ouput_kernel=False, svd_threshold=1, svd_filter_mode='number_of_values',
         svd_remove_dc=False, sampling_freq=1000,
         low_freq=0, high_freq=500, registration_flatfield_gw=1, frequency_bands=[(0, 400)],

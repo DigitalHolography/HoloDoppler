@@ -27,8 +27,8 @@ def cpu():
 
 def params(**updates):
     p = yaml.safe_load((Path(__file__).resolve().parents[1] /
-                       "parameters/default_parameters_default.yaml").read_text())
-    p.pop("outputs", None)  # Exercise the legacy computation and saving contract.
+                       "parameters/defaults/default.yaml").read_text())
+    p["outputs"] = {key: ["h5"] for key in ("moment*", "band_*", "spectrum_line", "svd_*", "pc_sum_*", "averaged_spectrogram")}
     p.update(pca_compute=False, compute_gaussian_width=False)
     p.update(backend="numpy", batch_size=8, batch_stride=8, first_frame=0,
              end_frame=-1, skip_every=1, sampling_freq=1000, low_freq=0, high_freq=450,
@@ -50,11 +50,12 @@ def params(**updates):
 
 @pytest.mark.parametrize("n", [7, 8])
 @pytest.mark.parametrize("width", [1, 21.2])
-def test_composite_matches_matlab_magnitude_bins_and_flatfield(n, width):
+def test_composite_matches_matlab_power_bins_and_flatfield(n, width):
     magnitude = np.random.default_rng(52).uniform(1, 10, (n, 4, 6))
-    # Half-bin endpoints exercise MATLAB rounding; negative bins must be ignored.
+    # Half-bin endpoints exercise off-grid selection; negative bins must be ignored.
     magnitude[(n + 1) // 2:] *= 100
-    image = magnitude[1:3].sum(axis=0)
+    # MATLAB passes abs(SHin)**2 to composite, so integrate power, not magnitude.
+    image = (magnitude[1:3] ** 2).sum(axis=0)
     sigma = max(width, 20)
     expected = image / gaussian_filter(image, sigma, mode="nearest",
                                        radius=int(np.ceil(2 * sigma)))
@@ -80,8 +81,8 @@ def test_directional_intervals_and_normalization(n, width):
     sh = np.random.default_rng(2).normal(size=(n, 3, 5)) + 1j
     psd = np.abs(sh) ** 2
     first, last = 1, 3
-    pos = psd[first - 1:last].sum(axis=0)
-    neg = psd[n - last:n - first + 1].sum(axis=0)
+    pos = psd[first:last].sum(axis=0)
+    neg = psd[n - last + 1:n - first + 1].sum(axis=0)
     background = pos + neg
     if width:
         background = gaussian_filter(background, width, mode="nearest", radius=int(np.ceil(2 * width)))
@@ -213,7 +214,7 @@ def test_default_doppler_video_average_and_preview(tmp_path, monkeypatch, square
     reader = SimpleNamespace(file_path=tmp_path / "input.raw", extension=".raw", total_frames=24,
                              read_frames=lambda first_frame, batch_size, skip_every=None:
                              frames[first_frame:first_frame + batch_size * (skip_every or 1):skip_every or 1].copy())
-    monkeypatch.setattr(main_default, "get_reader", lambda _: reader)
+    monkeypatch.setattr(main_default, "FileReader", lambda _: reader)
     monkeypatch.setattr(saving.OutputClass, "_open_video", lambda *args: Mock())
     monkeypatch.setattr(saving_media, "save_video", lambda *args, **kwargs: None)
     monkeypatch.setattr(main_default, "register_with_ecc", lambda values, **kwargs: np.zeros((len(values), 12)))
@@ -221,7 +222,8 @@ def test_default_doppler_video_average_and_preview(tmp_path, monkeypatch, square
                         np.roll(values, 1, axis=-1))
     snapshots = []
     for live in (True, False):
-        p = params(live_saving=live, square=square, image_registration=True, color_Doppler_use_lab=lab,
+        p = params(outputs={"moment0": ["h5"], "*Doppler_image_time_projection": ["png"]},
+                   live_saving=live, square=square, image_registration=True, color_Doppler_use_lab=lab,
                    image_registration_with_ecc=ecc, num_saving_workers=workers)
         main_default.process(reader.file_path, p)
         path = next(tmp_path.rglob("*_output.h5"))
@@ -232,7 +234,7 @@ def test_default_doppler_video_average_and_preview(tmp_path, monkeypatch, square
             assert "moment0" in handle
         outputs = {}
         for name in ("color_Doppler_image", "directional_Doppler_image"):
-            image = np.array(Image.open(path.parent.parent / "png" / f"input_HD_{name}.png"))
+            image = np.array(Image.open(path.parent.parent / "png" / f"input_HD_{name}_time_projection.png"))
             assert image.shape == (10 if square else 6, 10, 3)
             outputs[name] = image
         snapshots.append(outputs)
@@ -244,7 +246,7 @@ def test_default_doppler_video_average_and_preview(tmp_path, monkeypatch, square
         assert "color_Doppler_image" not in handle
         assert "directional_Doppler_image" not in handle
     for name in ("color_Doppler_image", "directional_Doppler_image"):
-        image = np.array(Image.open(preview_path.parent.parent / "png" / f"input_HD_{name}.png"))
+        image = np.array(Image.open(preview_path.parent.parent / "png" / f"input_HD_{name}_time_projection.png"))
         assert image.shape == (10 if square else 6, 10, 3)
 
 
@@ -253,6 +255,68 @@ def test_disabled_outputs_do_not_compute_directional(monkeypatch):
     p = params(color_Doppler_image=False, directional_Doppler_image=False)
     result = main_default._process_batch(p, np.ones((8, 6, 10), np.float32))
     assert not any("Doppler" in key for key in result)
+
+
+@pytest.mark.parametrize("side", ["positive", "negative"])
+@pytest.mark.parametrize("projection_only", [False, True])
+def test_select_directional_scalar_independently(side, projection_only):
+    from holodoppler.saving.default_output import computation_parameters
+    name = f"directional_Doppler_m0_{side}"
+    selected = name + "_time_projection" if projection_only else name
+    p = computation_parameters(params(outputs={selected: ["png"] if projection_only else ["avi"]},
+                                      directional_Doppler_image=False, square=True))
+    assert p["directional_Doppler_image"] is True
+    frames = np.random.default_rng(97).uniform(1, 100, (8, 6, 10)).astype(np.float32)
+    raw = main_default._process_batch(p, frames)
+    internal = "_directional_Doppler_pos" if side == "positive" else "_directional_Doppler_neg"
+    expected = main_default.resize_frames(np, backend.zoom, raw[internal], 10, 10)
+    result = main_default._finalize_spatial_result(raw, p)
+    np.testing.assert_allclose(result[name], expected)
+    other = "negative" if side == "positive" else "positive"
+    assert f"directional_Doppler_m0_{other}" not in result
+    assert not any(key.startswith("_directional_") for key in result)
+
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("ecc", [False, True])
+def test_separate_directional_exports(tmp_path, monkeypatch, live, ecc):
+    names = ("directional_Doppler_m0_positive", "directional_Doppler_m0_negative")
+    rules = {name: ["h5", "avi"] for name in names}
+    rules.update({name + "_time_projection": ["h5", "png"] for name in names})
+    p = params(outputs=rules, directional_Doppler_image=False, live_saving=live,
+               square=True, image_registration_with_ecc=ecc, numpy_num_workers=0)
+    frames = np.random.default_rng(98).uniform(1, 100, (16, 6, 10)).astype(np.float32)
+    reader = SimpleNamespace(file_path=tmp_path / "input.raw", extension=".raw", total_frames=16,
+                             read_frames=lambda first_frame, batch_size, **kw:
+                             frames[first_frame:first_frame + batch_size].copy())
+    monkeypatch.setattr(main_default, "FileReader", lambda _: reader)
+    monkeypatch.setattr(main_default, "register_with_ecc", lambda values, **kw: np.zeros((len(values), 12)))
+    monkeypatch.setattr(main_default, "apply_ecc_registration", lambda values, *args, **kw:
+                        np.roll(values, 1, axis=-1))
+    main_default.process(reader.file_path, p)
+    path = next(tmp_path.rglob("*_output.h5"))
+    with h5py.File(path) as handle:
+        assert "directional_Doppler_image" not in handle
+        for name in names:
+            assert handle[name].shape == (2, 10, 10)
+            assert np.isfinite(handle[name][:]).all()
+            np.testing.assert_allclose(handle[name + "_time_projection"], handle[name][:].mean(axis=0), rtol=1e-6)
+            assert next(tmp_path.rglob("input_HD_" + name + "_time_projection.png")).exists()
+            video = cv2.VideoCapture(str(next(tmp_path.rglob("input_HD_" + name + ".avi"))))
+            try:
+                count = 0
+                while True:
+                    ok, frame = video.read()
+                    if not ok:
+                        break
+                    assert frame.shape == (10, 10, 3)
+                    np.testing.assert_array_equal(frame[..., 0], frame[..., 1])
+                    np.testing.assert_array_equal(frame[..., 0], frame[..., 2])
+                    count += 1
+                assert count == 2
+            finally:
+                video.release()
+    assert not list(tmp_path.rglob("input_HD_directional_Doppler_image.avi"))
 
 
 def test_rgb_average_does_not_renormalize_channels():

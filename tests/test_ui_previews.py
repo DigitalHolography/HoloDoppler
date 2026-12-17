@@ -31,14 +31,18 @@ def test_display_only_preview_does_not_save(tmp_path, monkeypatch, name):
     frames = np.random.default_rng(42).uniform(10, 100, (16, 8, 10)).astype(np.float32)
     reader, _ = reader_for(tmp_path, frames)
     module = import_module("holodoppler.pipelines.main_" + ("sliding_shack_hart" if name == "sliding_shack_hartmann" else name))
-    monkeypatch.setattr(pipeline, "get_reader", lambda _: reader)
-    if name in {"default", "lsci"}:
-        monkeypatch.setattr(module, "get_reader", lambda _: reader)
+    monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
+    if name == "default":
+        monkeypatch.setattr(module, "FileReader", lambda _: reader)
     save = Mock(return_value=tmp_path)
     monkeypatch.setattr(module if name in {"default", "lsci"} else pipeline, "save_outputs", save)
     monkeypatch.setattr(pipeline, "OutputClass", Mock(side_effect=AssertionError("must not open outputs")))
-    p = parameters(name, numpy_num_workers=0, compute_gaussian_width=False, lsci_resize_factor=1, lsci_nbh_s=3,
+    p = parameters(name, lsci_time_window_size=5, numpy_num_workers=0, compute_gaussian_width=False, lsci_resize_factor=1, lsci_nbh_s=3,
                    lsci_enable_spatial=True, lsci_enable_temporal=False, lsci_enable_spatiotemporal=False)
+    if name == "default":
+        from unittest.mock import MagicMock
+        save = MagicMock()
+        monkeypatch.setattr(module, "DefaultOutput", save)
     result = preview(reader.file_path, copy.deepcopy(p), save_outputs=False)
     assert result.ndim == 2 and np.isfinite(result).all()
     save.assert_not_called()

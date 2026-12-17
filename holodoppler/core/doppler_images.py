@@ -2,19 +2,13 @@
 
 from math import ceil
 
+from .filtering import directional_frequency_slices
+
 
 def composite_band(xp, gaussian_filter, psd, f1, f2, fs, gaussian_width):
-    """MATLAB composite integration, adapted to frequency-first power spectra.
-
-    Integrate magnitudes over positive bins round(f1*N/fs)+1 through
-    round(f2*N/fs), inclusive in MATLAB indexing, then divide by the
-    Gaussian background. Use half-up rounding for nonnegative frequencies.
-    """
-    n = psd.shape[0]
-    limit = ceil(n / 2)
-    first = max(1, min(int(f1 * n / fs + .5) + 1, limit))
-    last = max(1, min(int(f2 * n / fs + .5), limit))
-    image = xp.sum(xp.sqrt(xp.maximum(psd[first - 1:last], 0)), axis=0)
+    """Flat-field the power in nonnegative bins with f1 <= f < f2."""
+    positive, _ = directional_frequency_slices(psd.shape[0], fs, f1, f2)
+    image = xp.sum(psd[positive], axis=0)
     width = max(gaussian_width, 20.)
     background = gaussian_filter(image, width, mode="nearest",
                                  truncate=ceil(2 * width) / width)
@@ -25,14 +19,11 @@ def directional(xp, gaussian_filter, psd, f1, f2, fs, gaussian_width):
     """Zeroth moments of PSD in directional bins, with energy-preserving flatfield.
 
     Input is real power (abs(complex spectrum)**2), frequency axis first.
-    Retains the inclusive one-based bin intervals used for directional rendering.
+    Select f1 <= |f| < f2 and count DC only on the nonnegative side.
     """
-    n = psd.shape[0]
-    f2 = fs / 2 if f2 is None else f2
-    n1 = max(1, min(ceil(f1 * n / fs), ceil(n / 2)))
-    n2 = max(1, min(ceil(f2 * n / fs), ceil(n / 2)))
-    positive = xp.sum(psd[n1 - 1:n2], axis=0)
-    negative = xp.sum(psd[n - n2:n - n1 + 1], axis=0)
+    pos, neg = directional_frequency_slices(psd.shape[0], fs, f1, f2)
+    positive = xp.sum(psd[pos], axis=0)
+    negative = xp.sum(psd[neg], axis=0)
     total = positive + negative
     if gaussian_width:
         # Replicate padding with a 2*ceil(2*sigma)+1 kernel.

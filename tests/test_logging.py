@@ -13,6 +13,17 @@ import pytest
 from holodoppler import logging as app_logging
 
 
+@pytest.mark.parametrize("frozen", [False, True])
+def test_log_path_separates_released_executable(monkeypatch, frozen):
+    monkeypatch.setattr(app_logging, "_log_path", None)
+    monkeypatch.setattr(app_logging, "get_version", lambda: "1.6")
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    path = app_logging.get_log_path()
+    expected = ("HoloDoppler", "build", "1.6", "logs", "holodoppler.log") if frozen else (
+        "HoloDoppler", "1.6", "logs", "holodoppler.log")
+    assert path.parts[-len(expected):] == expected
+
+
 @pytest.fixture
 def isolated_logging(monkeypatch, tmp_path):
     """Keep application handlers and exception hooks isolated from other tests."""
@@ -275,3 +286,21 @@ def test_cli_configuration_errors_reach_the_shared_log(isolated_logging, monkeyp
     assert "| ERROR" in contents
     assert contents.count("Config file does not exist") == 1
     assert str(missing_config) in contents
+
+
+@pytest.mark.parametrize("flags", [[], ["--traceback"]])
+def test_cli_traceback_is_optional_on_console(isolated_logging, monkeypatch, flags):
+    from holodoppler.cli import command
+
+    console = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", console)
+    app_logging.configure_logging(log_path=isolated_logging)
+
+    def fail(*args):
+        raise ValueError("invalid input")
+
+    monkeypatch.setattr(command, "_run_pipeline", fail)
+    assert command.main(["process", __file__, *flags]) == 1
+    assert "invalid input" in console.getvalue()
+    assert ("Traceback" in console.getvalue()) == bool(flags)
+    assert "Traceback" in isolated_logging.read_text()

@@ -31,11 +31,13 @@ def _create_params_file() -> None:
 
     params = {
         "pipeline_name": "default",
+        "outputs": {"moment*": ["h5"]},
         "backend": "numpy",
         # optional backend management
         "numpy_num_workers": 8,  # in numpy mode, the number of parallel workers to be used
         # Core parameters
         "batch_size": 64,
+        "shack_hartmann_autofocus_batch_size": 64,
         "first_frame": 0,
         "batch_stride": 64,
         "end_frame": -1,  # -1 means process all frames
@@ -150,7 +152,7 @@ def cli_test_data(tmp_path_factory) -> tuple[Path, Path]:
 def test_process_cli_creates_expected_h5(cli_test_data: tuple[Path, Path]) -> None:
     """Test:
 
-        holodoppler process "test.holo" "params.yaml"
+        holodoppler process "test.holo" -c "params.yaml"
 
     and verify that the expected HDF5 datasets are produced.
     """
@@ -167,6 +169,7 @@ def test_process_cli_creates_expected_h5(cli_test_data: tuple[Path, Path]) -> No
             sys.executable, "-m", "holodoppler",
             "process",
             holo_path.name,
+            "-c",
             params_path.name,
         ],
         cwd=TEST_ROOT,
@@ -178,7 +181,7 @@ def test_process_cli_creates_expected_h5(cli_test_data: tuple[Path, Path]) -> No
     assert result.returncode == 0, (
         "holodoppler process failed.\n"
         f"command: holodoppler process "
-        f'"{holo_path.name}" "{params_path.name}"\n\n'
+        f'"{holo_path.name}" -c "{params_path.name}"\n\n'
         f"stdout:\n{result.stdout}\n\n"
         f"stderr:\n{result.stderr}"
     )
@@ -214,7 +217,7 @@ def test_process_cli_creates_expected_h5(cli_test_data: tuple[Path, Path]) -> No
 def test_preview_cli_creates_expected_h5(cli_test_data: tuple[Path, Path]) -> None:
     """Test:
 
-        holodoppler process "test.holo" "params.yaml"
+        holodoppler preview "test.holo" -c "params.yaml"
 
     and verify that the expected HDF5 datasets are produced.
     """
@@ -231,6 +234,7 @@ def test_preview_cli_creates_expected_h5(cli_test_data: tuple[Path, Path]) -> No
             sys.executable, "-m", "holodoppler",
             "preview",
             holo_path.name,
+            "-c",
             params_path.name,
         ],
         cwd=TEST_ROOT,
@@ -240,15 +244,15 @@ def test_preview_cli_creates_expected_h5(cli_test_data: tuple[Path, Path]) -> No
     )
 
     assert result.returncode == 0, (
-        "holodoppler process failed.\n"
-        f"command: holodoppler process "
-        f'"{holo_path.name}" "{params_path.name}"\n\n'
+        "holodoppler preview failed.\n"
+        f"command: holodoppler preview "
+        f'"{holo_path.name}" -c "{params_path.name}"\n\n'
         f"stdout:\n{result.stdout}\n\n"
         f"stderr:\n{result.stderr}"
     )
 
     assert OUTPUT_PREVIEW_PATH.exists(), (
-        "holodoppler process completed successfully, "
+        "holodoppler preview completed successfully, "
         f"but expected output was not created:\n{OUTPUT_PREVIEW_PATH}\n\n"
         f"stdout:\n{result.stdout}\n\n"
         f"stderr:\n{result.stderr}"

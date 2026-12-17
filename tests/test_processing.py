@@ -317,7 +317,7 @@ def test_config_defaults_and_validation():
     from holodoppler.config.validation import validate_main_parameters
 
     root = Path(__file__).resolve().parents[1]
-    defaults = yaml.safe_load((root / 'parameters/default_parameters_default.yaml').read_text())
+    defaults = yaml.safe_load((root / 'parameters/defaults/default.yaml').read_text())
     assert defaults['cupy_async'] is True
     assert defaults['cupy_prefetch_depth'] == 4
     params = {**defaults, 'z': 0.2, 'pixel_pitch': [1e-6, 1e-6], 'sampling_freq': 40000}
@@ -349,10 +349,13 @@ def test_default_pipeline_scheduled_equivalence(device, registration, fixed_phas
     backend.set_backend(device)
     try:
         params = yaml.safe_load((Path(__file__).resolve().parents[1] /
-                                 'parameters/default_parameters_default.yaml').read_text())
+                                 'parameters/defaults/default.yaml').read_text())
         params.update(
             z=0.2, pixel_pitch=(1e-6, 1e-6), sampling_freq=40000,
             batch_size=16, svd_threshold=1, filter2d=True,
+            pca_compute=False, compute_gaussian_width=False, shack_hartmann=False,
+            color_Doppler_image=False, directional_Doppler_image=False,
+            save_spectograms=True, save_averaged_spectrogram=True,
             registration_flatfield_gw=1, image_registration=registration,
             spectrogram_resize_shape=[8, 8], spectrogram_frequency_start=0,
             spectrogram_frequency_end=0.25, spectrogram_frequency_binning=2,

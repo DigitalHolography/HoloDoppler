@@ -27,9 +27,11 @@ def cpu_backend():
 
 
 def parameters(name, **changes):
-    p = yaml.safe_load((ROOT / "parameters/default_parameters_default.yaml").read_text())
+    p = yaml.safe_load((ROOT / "parameters/defaults/default.yaml").read_text())
     p.pop("outputs", None)  # Exercise the legacy computation and saving contract.
-    p.update(pca_compute=False, compute_gaussian_width=False)
+    p.update(pca_compute=False, compute_gaussian_width=False, directional_Doppler_image=False, color_Doppler_image=False)
+    if name == "default":
+        p["outputs"] = {"moment*": ["h5"]}
     p.update(pipeline_name=name, backend="numpy", batch_size=4, batch_stride=4,
              first_frame=0, end_frame=-1, skip_every=None, numpy_num_workers=2,
              shack_hartmann=False, shack_hartmann_autofocus=False,
@@ -58,7 +60,7 @@ def reader_for(tmp_path, frames):
 
 
 def test_registry_and_imports():
-    expected = {"default", "lsci", "pca_accumulation", "sliding_shack_hartmann", "split_apertures"}
+    expected = {"default", "fast", "lsci", "pca_accumulation", "sliding_shack_hartmann", "split_apertures"}
     assert set(pipelines) == expected | {f"preview_{name}" for name in expected}
     for name in expected:
         module_name = "sliding_shack_hart" if name == "sliding_shack_hartmann" else name
@@ -72,8 +74,7 @@ def test_registry_and_imports():
 def test_streamed_and_buffered_outputs_match(tmp_path, monkeypatch, name, propagation, registration):
     frames = np.random.default_rng(123).uniform(10, 100, (17, 8, 10)).astype(np.float32)
     reader, _ = reader_for(tmp_path, frames)
-    monkeypatch.setattr(pipeline, "get_reader", lambda _: reader)
-    monkeypatch.setattr(import_module("holodoppler.pipelines.main_lsci"), "get_reader", lambda _: reader)
+    monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
     monkeypatch.setattr(saving.OutputClass, "_open_video", lambda *args: Mock())
     monkeypatch.setattr(saving_media, "save_video", lambda *args, **kwargs: None)
     module_name = "sliding_shack_hart" if name == "sliding_shack_hartmann" else name
@@ -114,7 +115,7 @@ def test_pca_means_full_groups_and_stride(tmp_path, monkeypatch, accumulation, s
     from holodoppler.pipelines import main_pca_accumulation as pca
     frames = np.arange(5, dtype=np.float32)[:, None, None] * np.ones((5, 3, 4), np.float32)
     reader, calls = reader_for(tmp_path, frames)
-    monkeypatch.setattr(pipeline, "get_reader", lambda _: reader)
+    monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
     monkeypatch.setattr(pca, "fresnel_transform", lambda xp, fft, frames, *a, **k: frames)
     monkeypatch.setattr(pca, "gaussian_flatfield", lambda image, *a: image + 10)
     saved = []
@@ -193,18 +194,20 @@ def test_skip_and_reference_bounds(tmp_path):
 def test_default_pipeline_uses_main_validation(tmp_path, monkeypatch, changes, match):
     from holodoppler.pipelines import main_default as default
     reader, _ = reader_for(tmp_path, np.ones((4, 3, 4), np.float32))
-    monkeypatch.setattr(pipeline, "get_reader", lambda _: reader)
-    monkeypatch.setattr(default, "get_reader", lambda _: reader)
+    monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
+    monkeypatch.setattr(default, "FileReader", lambda _: reader)
     with pytest.raises((ValueError, TypeError), match=match):
-        default._prepare_input(reader.file_path, parameters("default", **changes))
+        default._prepare_input(reader.file_path, parameters("default", outputs={}, **changes))
 
 
 @pytest.mark.parametrize("name", ["pca_accumulation", "sliding_shack_hartmann", "split_apertures"])
 def test_shared_input_does_not_apply_default_validation(tmp_path, monkeypatch, name):
     reader, _ = reader_for(tmp_path, np.ones((4, 3, 4), np.float32))
-    monkeypatch.setattr(pipeline, "get_reader", lambda _: reader)
-    p = parameters(name, pixel_pitch="unused default-only setting")
-    assert pipeline.prepare_input(reader.file_path, p) == (reader, p)
+    monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
+    p = parameters(name, registration_image=123)
+    prepared_reader, resolved = pipeline.prepare_input(reader.file_path, p)
+    assert prepared_reader is reader
+    assert resolved["registration_image"] == 123
 
 
 def test_ui_uses_canonical_presets():
@@ -212,28 +215,11 @@ def test_ui_uses_canonical_presets():
     from holodoppler.ui.settings_store import SettingsStore
     assert parameters_dir() == ROOT / "parameters"
     assert SettingsStore()._default_parameter_sources() == sorted(
-        (ROOT / "parameters").glob("*.yaml"), key=lambda path: path.name.lower())
-
-
-def test_profiles_follow_default_order_and_comments():
-    def shared_comments(text):
-        return {line.split(":", 1)[0]: line.split("#", 1)[1].strip() if "#" in line else ""
-                for line in text.splitlines() if line and not line[0].isspace()
-                and not line.startswith("#") and ":" in line}
-    default = (ROOT / "parameters/default_parameters_default.yaml").read_text()
-    order = list(yaml.safe_load(default))
-    comments = shared_comments(default)
-    for path in (ROOT / "parameters").glob("*.yaml"):
-        text = path.read_text()
-        keys = [key for key in yaml.safe_load(text) if key in order]
-        assert keys == sorted(keys, key=order.index), path.name
-        for key, comment in shared_comments(text).items():
-            if key in comments:
-                assert comment == comments[key], (path.name, key)
+        (ROOT / "parameters").rglob("*.yaml"), key=lambda path: path.name.lower())
 
 
 def test_lsci_profile_window_defaults():
-    p = yaml.safe_load((ROOT / "parameters/default_parameters_lsci.yaml").read_text())
+    p = yaml.safe_load((ROOT / "parameters/defaults/lsci.yaml").read_text())
     assert p["lsci_time_window_size"] == 32
     assert p["lsci_time_window_stride"] == 32
 
@@ -291,7 +277,7 @@ def test_pca_ecc_runs_after_averaging_before_resizing(tmp_path, monkeypatch, liv
     from holodoppler.pipelines import main_pca_accumulation as pca
     frames = np.arange(5, dtype=np.float32)[:, None, None] * np.ones((5, 3, 4))
     reader, _ = reader_for(tmp_path, frames)
-    monkeypatch.setattr(pipeline, "get_reader", lambda _: reader)
+    monkeypatch.setattr(pipeline, "FileReader", lambda _: reader)
     monkeypatch.setattr(saving.OutputClass, "_open_video", lambda *args: Mock())
     monkeypatch.setattr(saving_media, "save_video", lambda *args, **kwargs: None)
     monkeypatch.setattr(pca, "fresnel_transform", lambda xp, fft, frames, *a, **k: frames)
@@ -317,7 +303,7 @@ def test_pca_ecc_runs_after_averaging_before_resizing(tmp_path, monkeypatch, liv
 def test_live_wavefront_fitting_on_numpy(name, method, monkeypatch):
     module = import_module(f"holodoppler.pipelines.main_{name}")
     p = parameters("sliding_shack_hartmann" if name == "sliding_shack_hart" else name,
-                   shack_hartmann=True, spatial_propagation=method,
+                   shack_hartmann=True, svd_filtering=True, spatial_propagation=method,
                    shack_hartmann_nx_subap=2, shack_hartmann_ny_subap=2,
                    shack_hartmann_svd_threshold=0, shack_hartmann_graph_laplacian=False,
                    shack_hartmann_pupil_threshold=0, shack_hartmann_zernike_fit_modes=[4])

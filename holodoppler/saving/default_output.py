@@ -71,7 +71,9 @@ def computation_parameters(parameters):
         "compute_gaussian_width": ("gaussian_width",),
         "pca_compute": ("pca_sum_ff" if parameters.get("pca_flatfield") else "pca_sum",),
         "color_Doppler_image": ("color_Doppler_image",),
-        "directional_Doppler_image": ("directional_Doppler_image",),
+        "directional_Doppler_image": ("directional_Doppler_image",
+                                      "directional_Doppler_m0_positive",
+                                      "directional_Doppler_m0_negative"),
         "shack_hartmann": ("shack_hartmann_sub_images", "shack_hartmann_shifts",
                             "shack_hartmann_zernike_coefs", "shack_hartmann_wavefront_phase"),
         "save_spectograms": ("spectrograms",),
@@ -145,7 +147,8 @@ class DefaultOutput(OutputClass):
         if videos:
             if state["media"] is None:
                 state["media"] = media.MediaStream(self.target_dir, name,
-                    lambda fmt: self._open_video(name, fmt), formats=sorted(videos), save_average=False)
+                    lambda fmt: self._open_video(name, fmt), formats=sorted(videos), save_average=False,
+                    video_temporal_sigma=self.video_temporal_sigma)
             state["media"].append(value)
 
     def _write_static(self, name, value):

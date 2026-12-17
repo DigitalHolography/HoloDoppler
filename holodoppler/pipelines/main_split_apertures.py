@@ -173,9 +173,10 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None):
             backend.linalg, U_q,
             parameters["svd_threshold"],
             filter_mode=parameters["svd_filter_mode"],
-            effective_rank_multiplier=parameters.get("svd_effective_rank_multiplier", 1.0),
-            participation_ratio_multiplier=parameters.get("svd_participation_ratio_multiplier", 1.0),
-            energy_fraction=parameters.get("svd_energy_fraction", 0.9),
+            svd_inverse_selection=parameters["svd_inverse_selection"],
+            effective_rank_multiplier=parameters["svd_effective_rank_multiplier"],
+            participation_ratio_multiplier=parameters["svd_participation_ratio_multiplier"],
+            energy_fraction=parameters["svd_energy_fraction"],
             remove_dc=parameters["svd_remove_dc"],
         )
     U_quadrants.clear()  # free memory
@@ -186,9 +187,10 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None):
         backend.linalg, U_main,
         parameters["svd_threshold"],
         filter_mode=parameters["svd_filter_mode"],
-        effective_rank_multiplier=parameters.get("svd_effective_rank_multiplier", 1.0),
-        participation_ratio_multiplier=parameters.get("svd_participation_ratio_multiplier", 1.0),
-        energy_fraction=parameters.get("svd_energy_fraction", 0.9),
+        svd_inverse_selection=parameters["svd_inverse_selection"],
+        effective_rank_multiplier=parameters["svd_effective_rank_multiplier"],
+        participation_ratio_multiplier=parameters["svd_participation_ratio_multiplier"],
+        energy_fraction=parameters["svd_energy_fraction"],
         remove_dc=parameters["svd_remove_dc"],
     )
 
@@ -201,9 +203,9 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None):
         xp,
         fft,
         nt_sub,
-        (parameters["sampling_freq"] / (parameters.get("skip_every") or 1)),
+        (parameters["sampling_freq"] / (parameters["skip_every"] or 1)),
         parameters["low_freq"],
-        parameters.get("high_freq"),
+        parameters["high_freq"],
     )
 
     # Temporal transform
@@ -221,7 +223,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None):
         }
         qres[qname + "_moment0ff"] = gaussian_flatfield(
             qres[qname + "_moment0"],
-            parameters.get("registration_flatfield_gw", 1.0),
+            parameters["registration_flatfield_gw"],
             backend.gaussian_filter,
         )
         quadrant_moments[qname] = qres
@@ -245,9 +247,9 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None):
         output_dict[f"{prefix}_{suffix}_moment0_HF_phi"] = moment(xp, P[idxs], freqs, 0)
         # output_dict[f"{prefix}_{suffix}_moment1_HF"] = moment(xp, A[idxs], freqs, 1)
 
-        for k, (f1, f2) in enumerate(parameters.get("frequency_bands", [])):
+        for k, (f1, f2) in enumerate(parameters["frequency_bands"]):
             idxs_band, freqs_band = frequency_symmetric_filtering(
-                xp, fft, nt_sub, (parameters["sampling_freq"] / (parameters.get("skip_every") or 1)), f1, f2
+                xp, fft, nt_sub, (parameters["sampling_freq"] / (parameters["skip_every"] or 1)), f1, f2
             )
             output_dict[f"{prefix}_{suffix}_moment0_LF_{k}"] = moment(
                 xp, A[idxs_band], freqs_band, 0
@@ -259,7 +261,7 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None):
     def process_cube(cube, prefix, suffix, output_dict):
         A = xp.abs(cube)
         # P = xp.angle(cube)
-        for k, (i1, i2) in enumerate(parameters.get("pca_indices", [])):
+        for k, (i1, i2) in enumerate(parameters["pca_indices"]):
             output_dict[f"{prefix}_{suffix}_PCA_{k}"] = xp.mean(A[i1:i2], axis=0)
             # output_dict[f"{prefix}_{suffix}_PCA_{k}_phi"] = xp.mean(P[i1:i2], axis=0)
 
@@ -363,24 +365,24 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None):
     output_dict["moment2"] = moment(xp, U_main[idxs], freqs, 2)
     output_dict["moment0ff"] = gaussian_flatfield(
         output_dict["moment0"],
-        parameters.get("registration_flatfield_gw", 1.0),
+        parameters["registration_flatfield_gw"],
         backend.gaussian_filter,
     )
 
     # Frequency bands à réactiver
     # for qname, psd in psd_q.items():
     #     bands = {}
-    #     for k, (f1, f2) in enumerate(parameters.get("frequency_bands", [])):
+    #     for k, (f1, f2) in enumerate(parameters["frequency_bands"]):
     #         idxs_band, _ = frequency_symmetric_filtering(
-    #             xp, fft, nt_sub, (parameters["sampling_freq"] / (parameters.get("skip_every") or 1)), f1, f2
+    #             xp, fft, nt_sub, (parameters["sampling_freq"] / (parameters["skip_every"] or 1)), f1, f2
     #         )
     #         band = xp.mean(psd[idxs_band], axis=0)
     #         bands[f"{qname}_band_{k}_{f1}_{f2}"] = band
     #         output_dict.update(bands)
 
-    for k, (f1, f2) in enumerate(parameters.get("frequency_bands", [])):
+    for k, (f1, f2) in enumerate(parameters["frequency_bands"]):
         idxs_band, _ = frequency_symmetric_filtering(
-            xp, fft, nt_sub, (parameters["sampling_freq"] / (parameters.get("skip_every") or 1)), f1, f2
+            xp, fft, nt_sub, (parameters["sampling_freq"] / (parameters["skip_every"] or 1)), f1, f2
         )
         band = xp.mean(U_main[idxs_band], axis=0)
         output_dict[f"band_{k}_{f1}_{f2}"] = band
@@ -388,17 +390,17 @@ def _process_batch(parameters, frames, phase_term=None, output_dict=None):
 
 def _process_one_batch(parameters, frames, reference=None, phase_term=None):
     xp = backend.xp
-    if parameters.get("filter2d", False):
+    if parameters["filter2d"]:
         frames = filter_2d(xp, backend.fft, frames, parameters["filter2d_low"])
     result = {}
-    if phase_term is None and parameters.get("shack_hartmann", False):
+    if phase_term is None and parameters["shack_hartmann"]:
         phase_term = _process_shack_hartmann(parameters, frames, output_dict=result)
     _process_batch(parameters, frames, phase_term=phase_term, output_dict=result)
-    if reference is None and parameters.get("image_registration", False):
+    if reference is None and parameters["image_registration"]:
         reference = result["moment0ff"].copy()
     if reference is not None:
         sy, sx = register_images_shifts(xp, backend.fft, reference, result["moment0ff"],
-            radius=parameters.get("registration_radius", .8), sub_pixel=parameters.get("registration_sub_pixel", True))
+            radius=parameters["registration_radius"], sub_pixel=parameters["registration_sub_pixel"])
         for key, value in list(result.items()):
             if value.ndim == 2 and not key.startswith("shack_hartmann_"):
                 ny, nx = value.shape
@@ -412,12 +414,11 @@ def _run(file_path, parameters, preview=False, progress_callback=None, *, save_o
     reader, p = prepare_input(file_path, parameters)
     if not batch_indices(reader, p):
         return None
-    p.setdefault("registration_ref_first_frame", p["first_frame"])
     phase, coefs = _get_autofocus_phase_term(p, reader)
     reference = None
     ref_first = p["registration_ref_first_frame"]
-    ref_size = p.get("registration_ref_batch_size", p["batch_size"])
-    if p.get("image_registration", False) and (ref_first != p["first_frame"] or ref_size != p["batch_size"]):
+    ref_size = p["registration_ref_batch_size"]
+    if p["image_registration"] and (ref_first != p["first_frame"] or ref_size != p["batch_size"]):
         frames = read_reference(reader, p, ref_first, ref_size, "Registration reference")
         result, reference = _process_one_batch(p, frames, phase_term=phase)
         reference = result["moment0ff"].copy()

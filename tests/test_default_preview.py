@@ -1,7 +1,7 @@
 """Default display-only previews must equal the unregistered reference image."""
 import copy
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, MagicMock
 
 import numpy as np
 import pytest
@@ -27,7 +27,7 @@ def input_reader(tmp_path, monkeypatch, frames=None):
         return frames[first_frame:first_frame + step * batch_size:step].copy()
     reader = SimpleNamespace(extension='.raw', total_frames=len(frames),
                              file_path=tmp_path / 'input.raw', read_frames=Mock(side_effect=read), close=Mock())
-    monkeypatch.setattr(pipeline, 'get_reader', lambda _: reader)
+    monkeypatch.setattr(pipeline, 'FileReader', lambda _: reader)
     return reader
 
 
@@ -52,7 +52,7 @@ def settings(**options):
 def test_preview_matches_reference_passed_to_process(tmp_path, monkeypatch, propagation, distinct, skip, autofocus, key):
     reader = input_reader(tmp_path, monkeypatch)
     first, size = (4, 16) if distinct else (0, 8)
-    p = settings(spatial_propagation=propagation, registration_ref_first_frame=first,
+    p = settings(outputs={}, spatial_propagation=propagation, registration_ref_first_frame=first,
                  registration_ref_batch_size=size, shack_hartmann_autofocus_batch_size=size,
                  skip_every=skip, shack_hartmann_autofocus=autofocus != 'disabled',
                  registration_image=key, filter2d=True, pca_compute=True, pca_flatfield=True,
@@ -83,9 +83,9 @@ def test_preview_matches_reference_passed_to_process(tmp_path, monkeypatch, prop
 
 @pytest.mark.parametrize('key', ['moment0', 'moment0ff', 'moment1', 'moment2', 'gaussian_width',
     'pca_sum_ff', 'band_0_0_200', 'band_1_200_400', 'moment0_range_0_0_300',
-    'moment1_range_0_0_300', 'moment0ff_range_0_0_300', '_directional_Doppler_pos',
+    'moment1_range_0_0_300', 'moment2_range_0_0_300', 'moment0ff_range_0_0_300', '_directional_Doppler_pos',
     '_directional_Doppler_neg', '_color_Doppler_low', '_color_Doppler_high',
-    'missing', 'spectrum_line', 'sh_psd', 'pca_sum'])
+    'missing', 'spectrum_line', 'pca_sum'])
 @pytest.mark.parametrize('welch', [False, True])
 def test_targeted_outputs_equal_full_batch(key, welch):
     frames = np.random.default_rng(62).random((16, 8, 10)).astype(np.float32)
@@ -171,13 +171,14 @@ def test_autofocus_keeps_phase_without_diagnostic_allocations(monkeypatch):
     assert set(result) == {'shack_hartmann_zernike_coefs', 'shack_hartmann_wavefront_phase'}
 
 
-def test_legacy_preview_eigenvalues_have_batch_axis(tmp_path, monkeypatch):
+def test_h5_preview_eigenvalues_have_batch_axis(tmp_path, monkeypatch):
     reader = input_reader(tmp_path, monkeypatch)
-    saved = Mock()
-    monkeypatch.setattr(pipeline, 'save_outputs', saved)
-    pipeline.preview(reader.file_path, settings(shack_hartmann_autofocus=False))
-    values = saved.call_args.kwargs['output']['svd_eigenvalues']
-    assert values.ndim == 2 and values.shape[0] == 1
+    import h5py
+    pipeline.preview(reader.file_path, settings(shack_hartmann_autofocus=False,
+                                                outputs={'svd_eigenvalues': ['h5']}))
+    with h5py.File(next(tmp_path.rglob('*.h5'))) as handle:
+        values = handle['svd_eigenvalues']
+        assert values.ndim == 2 and values.shape[0] == 1
 
 
 def test_saved_preview_preserves_outputs_but_returns_raw_reference(tmp_path, monkeypatch):
@@ -187,13 +188,16 @@ def test_saved_preview_preserves_outputs_but_returns_raw_reference(tmp_path, mon
                  compute_gaussian_width=True,
                  color_Doppler_image=True, color_Doppler_low_frequency_band=[0, 200],
                  color_Doppler_high_frequency_band=[200, 400])
+    p["outputs"].update(gaussian_width=["h5"], color_Doppler_image=["h5"])
     expected = pipeline.preview(reader.file_path, copy.deepcopy(p), save_outputs=False)
-    saved = Mock()
-    monkeypatch.setattr(pipeline, 'save_outputs', saved)
+    saved = MagicMock()
+    monkeypatch.setattr(pipeline, 'DefaultOutput', saved)
     actual = pipeline.preview(reader.file_path, copy.deepcopy(p))
     np.testing.assert_allclose(actual, expected)
-    outputs = saved.call_args.kwargs['output']
-    assert {'moment0', 'moment0ff', 'moment1', 'moment2', 'gaussian_width', 'spectrum_line', 'sh_psd'} <= outputs.keys()
+    destination = saved.return_value.__enter__.return_value
+    outputs = destination.add_batch.call_args.args[0]
+    assert 'averaged_spectrogram' in [call.args[0] for call in destination.write_static.call_args_list]
+    assert {'moment0', 'moment0ff', 'moment1', 'moment2', 'gaussian_width', 'spectrum_line'} <= outputs.keys()
     assert outputs['moment0ff'].shape == (10, 10)
     assert actual.shape == (8, 10)
 

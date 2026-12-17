@@ -3,6 +3,9 @@ Moment calculations from power spectral density
 """
 
 
+from .filtering import fft_frequencies, frequency_band_mask
+
+
 def moment(xp, A, freqs, n):
     """Calculate nth spectral moment"""
     return xp.sum(A * (freqs[..., xp.newaxis, xp.newaxis] ** n), axis=0)
@@ -40,13 +43,13 @@ def cumsum_frequency(xp, psd, sampling_freq, threshold=0.75):
 def neg_spectral_entropy(xp, spectrum, f1, f2, fs):
     """Match spectral_negentropy: sum(abs(SH) * log(abs(SH))) in a band.
 
-    The frequency axis is first; both band endpoints are inclusive. No
+    The frequency axis is first; the band is [f1, f2). No
     normalization is applied. Zero bins contribute zero; None f2 has no cap.
     """
     if spectrum.ndim != 3 or spectrum.shape[0] == 0:
         raise ValueError("neg_spectral_entropy requires a (frequency, height, width) spectrum with at least one bin")
-    frequencies = xp.abs(xp.fft.fftfreq(spectrum.shape[0], d=1 / fs))
-    mask = (frequencies >= f1) & (frequencies <= (xp.inf if f2 is None else f2))
+    frequencies = fft_frequencies(xp.fft, spectrum.shape[0], fs)
+    mask = frequency_band_mask(frequencies, f1, f2)
     p = xp.abs(spectrum).astype(xp.float64) * mask[:, None, None]
     return xp.sum(p * xp.log(xp.where(p > 0, p, 1)), axis=0)
 
