@@ -60,19 +60,26 @@ def test_all_saving_paths_share_formats(tmp_path, monkeypatch, mode, workers):
         target = saving.save_outputs(
             reader, dict(temporal, shack_hartmann_autofocus_shifts=reference),
             parameters, custom_path=tmp_path / "output", num_saving_workers=workers)
+    version = f"py{get_version()}"
     with h5py.File(next(target.rglob("*.h5"))) as handle:
         assert "color_Doppler_image" not in handle
         assert "directional_Doppler_image" not in handle
         np.testing.assert_equal(handle["moment0"][:], moment)
         np.testing.assert_equal(handle["shack_hartmann_shifts"][:], shifts)
         np.testing.assert_equal(handle["shack_hartmann_autofocus_shifts"][:], reference)
-        assert handle["HD_version"][()] == f"py{get_version()}".encode()
+        assert handle["HD_version"][()] == version.encode()
         assert handle["git_commit"][()] == b"test"
+    txt_dir = target / "txt"
+    assert {path.name for path in txt_dir.iterdir()} == {"version.txt", "git_version.txt"}
+    assert (txt_dir / "version.txt").read_text(encoding="utf-8") == f"{version}\n"
+    assert (txt_dir / "git_version.txt").read_text(encoding="utf-8") == f"Git commit: test\nVersion: {version}\n"
+    assert not list(target.glob("*.txt"))
     for name, value in (("shack_hartmann_shifts", shifts), ("shack_hartmann_autofocus_shifts", reference)):
-        np.testing.assert_equal(np.loadtxt(target / "csv" / f"{name}.csv", delimiter=",").reshape(value.shape), value)
-        assert not (target / "png" / f"{name}.png").exists()
+        csv_path = target / "csv" / f"input_HD_{name}.csv"
+        np.testing.assert_equal(np.loadtxt(csv_path, delimiter=",").reshape(value.shape), value)
+        assert not (target / "png" / f"input_HD_{name}.png").exists()
     for name in ("color_Doppler_image", "directional_Doppler_image"):
-        with Image.open(target / "png" / f"{name}.png") as image:
+        with Image.open(target / "png" / f"input_HD_{name}.png") as image:
             np.testing.assert_equal(np.asarray(image), np.full((6, 8, 3), 64, dtype=np.uint8))
 
 
@@ -153,7 +160,7 @@ def test_optional_contrast_h5(tmp_path, monkeypatch, mode, selected, compression
                 if mode == "stream":
                     assert handle[name].chunks == (1, *frame.shape)
         assert handle["registration"].compression is None
-    assert (target / "png/MEAN.png").exists()
+    assert (target / "png/input_HD_MEAN.png").exists()
 
 
 @pytest.mark.parametrize("level", [-1, 10, True, 1.5, "gzip"])

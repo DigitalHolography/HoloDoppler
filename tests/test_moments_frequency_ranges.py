@@ -145,7 +145,7 @@ def test_range_exports_stream_buffer_preview(tmp_path, monkeypatch, ecc):
     assert len(captured) == 6
     assert not any(key.startswith("moment1ff") for key in captured)
     assert captured["moment0ff_range_0_0_250"].shape == (10, 10)
-    assert not list(path.parent.parent.rglob("moment1ff*"))
+    assert not list(path.parent.parent.rglob("input_HD_moment1ff*"))
     with Image.open(path.parent.parent / "png/input_HD_moment0ff_range_0_0_250.png") as image:
         assert image.size == (10, 10)  # Preview is a standalone image.
 

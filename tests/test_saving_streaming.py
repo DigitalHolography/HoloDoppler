@@ -80,7 +80,7 @@ def test_overwrite_options(output_factory, tmp_path, option):
     archive.mkdir(parents=True)
     with output_factory(parameters={"overwrite_option": option}) as output:
         assert all((output.target_dir / name).is_dir() for name in
-                   ("avi", "mp4", "h5", "png", "json", "yaml", "csv"))
+                   ("avi", "mp4", "h5", "png", "json", "yaml", "csv", "txt"))
     assert (target / "old.txt").exists() == (option == "overwrite")
     if option == "archive_old":
         assert (tmp_path / "archive/output (#1)/old.txt").read_text() == "old"
