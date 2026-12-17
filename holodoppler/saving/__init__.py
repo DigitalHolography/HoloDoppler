@@ -20,6 +20,7 @@ from .data import (
     save_json_and_yaml,
     save_h5,
     get_git_version,
+    save_version_files,
     save_metadata,
     save_csv_outputs,
 )
@@ -82,6 +83,7 @@ __all__ = [
     "save_json_and_yaml",
     "save_h5",
     "get_git_version",
+    "save_version_files",
     "save_metadata",
     "save_csv_outputs",
     "normalize_float_array_to_uint8",
